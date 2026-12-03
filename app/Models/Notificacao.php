@@ -76,6 +76,12 @@ class Notificacao extends Model
             return null;
         }
 
+        // Pedido de assinatura: direto para a ação de assinar (a tela de Assinaturas abre o
+        // modal do documento), não para a visualização do documento.
+        if ($this->tipo === 'assinatura_pendente' && $this->referencia_tipo === 'documento') {
+            return "/assinaturas?assinar={$this->referencia_id}";
+        }
+
         return match ($this->referencia_tipo) {
             'documento'  => "/documentos/{$this->referencia_id}",
             'processo'   => "/processos/{$this->referencia_id}",

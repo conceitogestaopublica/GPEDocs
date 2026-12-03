@@ -28,6 +28,26 @@ export default function Assinaturas({ pendentes, aguardando_outros, concluidas, 
     );
     const [assinarModal, setAssinarModal] = useState(null);
     const [recusarModal, setRecusarModal] = useState(null);
+
+    // ?assinar={documento} (link do e-mail/notificação de pedido de assinatura): abre o modal de
+    // assinar desse documento. Já assinado ou fora da vez: mostra o documento na aba Assinaturas.
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const docId = Number(params.get('assinar'));
+        if (!docId) return;
+        const alvo = (pendentes || []).find(a => Number(a.documento_id ?? a.documento?.id) === docId);
+        if (alvo) {
+            setActiveTab('pendentes');
+            setAssinarModal(alvo);
+            params.delete('assinar');
+            const q = params.toString();
+            window.history.replaceState(window.history.state, '', window.location.pathname + (q ? `?${q}` : ''));
+        } else {
+            router.visit(`/documentos/${docId}?aba=assinaturas`, { replace: true });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     // Assinatura em lote dos pendentes (ex.: empenhos e relatórios do gpe2).
     const [selPendentes, setSelPendentes] = useState(new Set());
     const [loteAberto, setLoteAberto] = useState(false);

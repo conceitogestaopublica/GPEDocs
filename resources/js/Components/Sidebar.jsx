@@ -169,7 +169,9 @@ export default function Sidebar({ modulo, collapsed, isMobile, sidebarOpen, onCl
                     <Link href="/modulos" className="w-full flex items-center justify-center h-[70px] hover:bg-primary-700 transition-colors" title="Módulos">
                         <img src="/images/logo-gpe-cloud-icon.png" alt="GPE Cloud" className="w-12 h-12 object-contain" />
                     </Link>
-                    <div className="mt-3 px-1.5 w-full overflow-y-auto">
+                    {/* Rolagem sem barra visível: a barra aparecendo/sumindo mudava a largura, os rótulos
+                        quebravam diferente, o destaque era remedido e a faixa tremia (aba Admin, a última). */}
+                    <div className="mt-3 px-1.5 pb-2 w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                         <div ref={abasRef} className="relative flex flex-col gap-1.5">
                             <Indicador pos={posAba} className="left-0 right-0 rounded-lg bg-primary-500" />
                             {grupos.map((g, i) => (
