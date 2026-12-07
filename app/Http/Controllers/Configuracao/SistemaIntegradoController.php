@@ -64,10 +64,12 @@ class SistemaIntegradoController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'codigo'    => ['required', 'string', 'max:50', 'regex:/^[a-z0-9_-]+$/', 'unique:ged_sistemas_integrados,codigo'],
+            // O código de uma plataforma (gpe2) é reservado: ela entra pelo token de plataforma.
+            'codigo'    => ['required', 'string', 'max:50', 'regex:/^[a-z0-9_-]+$/', 'unique:ged_sistemas_integrados,codigo',
+                \Illuminate\Validation\Rule::notIn(array_values((array) config('plataforma.sistema_origem')))],
             'nome'      => ['required', 'string', 'max:200'],
             'descricao' => ['nullable', 'string'],
-        ]);
+        ], ['codigo.not_in' => 'Este código é de uma plataforma (ADR-0033): ela entra pelo token de plataforma, sem Sistema Integrado.']);
 
         $sistema = new SistemaIntegrado([
             'codigo'    => strtolower($validated['codigo']),

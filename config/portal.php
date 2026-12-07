@@ -22,13 +22,11 @@ return [
     'domain' => env('PORTAL_DOMAIN', '{ug}.lvh.me'),
 
     /*
-    | API do Portal do Cidadao (Next.js) — `api/portal/*`.
+    | API do Portal do Cidadao (Next.js) — `api/portal/*`. O portal entra so com
+    | o token de plataforma (iss=portal, ADR-0033 do portal; config/plataforma.php).
     |
-    | api_sistema: codigo do SistemaIntegrado cujo token o portal usa. So ele
-    |   acessa a API do portal (e a chave de outro sistema nao vale aqui).
     | api_eco_codigo: SO EM DESENVOLVIMENTO (APP_ENV=local) — devolve o codigo
     |   de confirmacao na resposta, porque o e-mail local so vai para o log.
     */
-    'api_sistema'    => env('PORTAL_API_SISTEMA', 'portal-cidadao'),
     'api_eco_codigo' => (bool) env('PORTAL_API_ECO_CODIGO', false),
 ];

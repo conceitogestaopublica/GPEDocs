@@ -82,9 +82,32 @@ Route::get('docs/integracao-externa', function () {
         ->header('Content-Type', 'text/markdown; charset=utf-8');
 })->name('docs.integracao.view');
 
+// Confiança entre plataformas (ADR-0033 do portal): chaves públicas do GPE Docs e o "Testar
+// ligação" do painel do GPE2/portal. Em qualquer host, sem município (ResolveTenant::SEM_MUNICIPIO),
+// sem sessão e sem login.
+Route::withoutMiddleware([
+    \App\Http\Middleware\HandleInertiaRequests::class,
+    \App\Http\Middleware\EnsureUgSelected::class,
+    \Illuminate\Auth\Middleware\Authenticate::class,
+    \Illuminate\Session\Middleware\StartSession::class,
+    \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+    \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+    \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
+    \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+    \App\Http\Middleware\BloquearUsuarioSuspenso::class,
+    \App\Http\Middleware\RegistrarEvento::class,
+    \App\Http\Middleware\SomenteLeitura::class,
+])->group(function () {
+    Route::get('.well-known/jwks.json', [\App\Http\Controllers\Api\PlataformaController::class, 'jwks'])
+        ->middleware('throttle:120,1')->name('plataforma.jwks');
+    Route::get('api/plataforma/ping', [\App\Http\Controllers\Api\PlataformaController::class, 'ping'])
+        ->middleware('throttle:60,1')->name('plataforma.ping');
+});
+
 // API de integracao com sistemas externos (GPE, RH, etc) — auth por Bearer token.
 // Stateless: pula middlewares de sessao/auth/inertia/UG (so usa o middleware
-// proprio sistema.api que valida o token de API).
+// proprio sistema.api que valida o token de API). O GPE2 entra só com o token de
+// plataforma (iss=gpe2, ADR-0033 do portal); o Sistema Integrado é para terceiros.
 Route::prefix('api/integracoes')
     ->withoutMiddleware([
         \App\Http\Middleware\HandleInertiaRequests::class,
@@ -96,7 +119,7 @@ Route::prefix('api/integracoes')
         \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
         \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
     ])
-    ->middleware(['sistema.api'])
+    ->middleware(['sistema.api:gpe2'])
     ->group(function () {
         Route::post('documentos', [\App\Http\Controllers\Api\IntegracaoDocumentoController::class, 'store'])
             ->name('api.integracoes.documentos.store');
@@ -135,9 +158,9 @@ Route::prefix('api/integracoes')
     });
 
 // API do Portal do Cidadao (Next.js): Carta de Servicos, cadastro unico do
-// cidadao (portal_cidadaos) e solicitacoes. Mesmo token de sistema integrado,
-// mas so o sistema do portal entra (SomenteSistemaPortalCidadao). A UG vem
-// do parametro `ug` (= ugs.portal_slug). Ver docs/api-portal-cidadao.md.
+// cidadao (portal_cidadaos) e solicitacoes. So o token de plataforma do portal
+// (iss=portal, ADR-0033 do portal); token de Sistema Integrado aqui e 401.
+// A UG vem do parametro `ug` (= ugs.portal_slug). Ver docs/api-portal-cidadao.md.
 Route::prefix('api/portal')
     ->withoutMiddleware([
         \App\Http\Middleware\HandleInertiaRequests::class,
@@ -149,7 +172,7 @@ Route::prefix('api/portal')
         \Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class,
         \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
     ])
-    ->middleware(['sistema.api', \App\Http\Middleware\SomenteSistemaPortalCidadao::class])
+    ->middleware(['plataforma:portal'])
     ->name('api.portal.')
     ->group(function () {
         Route::get('catalogo', [\App\Http\Controllers\Api\Portal\CatalogoController::class, 'show'])->name('catalogo');

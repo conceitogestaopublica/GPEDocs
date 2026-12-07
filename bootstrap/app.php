@@ -27,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // Aliases para uso em rotas
             $middleware->alias([
                 'sistema.api' => \App\Http\Middleware\AutenticaSistemaIntegrado::class,
+                'plataforma' => \App\Http\Middleware\AutenticaPlataforma::class,
                 'auth.cidadao' => \App\Http\Middleware\AutenticarCidadao::class,
                 'tenant.require' => \App\Http\Middleware\RequireTenant::class,
                 'verify-sso' => \App\Http\Middleware\VerifyActiveSuperAdminSSO::class,

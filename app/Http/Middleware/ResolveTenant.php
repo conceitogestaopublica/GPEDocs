@@ -30,12 +30,21 @@ class ResolveTenant
     /** Subdomains "reservados" que não correspondem a tenants. */
     public const SUBDOMAINS_RESERVADOS = ['www', 'admin', 'api'];
 
+    /** Rotas que valem em qualquer endereço, sem tenant. */
+    public const SEM_MUNICIPIO = ['.well-known/jwks.json', 'api/plataforma/ping'];
+
     public function handle(Request $request, Closure $next): Response
     {
         $host = $request->getHost();
 
         // Endereço do certificado cliente: atende todos os municípios e acha o de origem sozinho
         if ($request->is('certificado/entrar')) {
+            return $next($request);
+        }
+
+        // Chaves e ping da confiança entre plataformas (ADR-0033 do portal): em qualquer host,
+        // sem município — só leem o landlord.
+        if ($request->is(...self::SEM_MUNICIPIO)) {
             return $next($request);
         }
 

@@ -16,7 +16,7 @@ use Illuminate\Http\Request;
  * A senha mora só aqui — o portal nunca a guarda.
  *
  * Limite de tentativas: fica no portal (por documento + município), que é a
- * única porta para esta API (SomenteSistemaPortalCidadao).
+ * única porta para esta API (token de plataforma iss=portal).
  */
 class CidadaoController extends PortalApiController
 {

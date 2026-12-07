@@ -100,7 +100,8 @@ class Demonstracao extends Command
             $this->components->task('Memorandos, circular e ofício', fn () => $this->comunicacoes());
             $this->components->task('Portal do cidadão', fn () => $this->portal($senha));
             $tokens = [];
-            $this->components->task('Sistemas integrados (gpe2 e tributário)', function () use (&$tokens) {
+            // O GPE2 entra pelo token de plataforma (ADR-0033 do portal), sem Sistema Integrado.
+            $this->components->task('Sistema integrado (tributário)', function () use (&$tokens) {
                 $tokens = $this->sistemasIntegrados();
 
                 return true;
@@ -114,7 +115,7 @@ class Demonstracao extends Command
             ])->values()->all());
             $this->line("Cidadão do portal: cidadao@gpedocs.demo / {$senha}");
             $this->newLine();
-            $this->warn('Tokens dos sistemas integrados (mostrados uma única vez — configure no gpe2 e no tributário):');
+            $this->warn('Token do sistema integrado (mostrado uma única vez — configure no tributário):');
             $this->table(['Sistema', 'Token'], $tokens);
 
             return self::SUCCESS;
@@ -513,7 +514,7 @@ class Demonstracao extends Command
     private function sistemasIntegrados(): array
     {
         $tokens = [];
-        foreach (['gpe2' => 'GPE2 — Gestão Pública (contabilidade, compras, RH)', 'tributario' => 'Tributário — Gestão da Receita Municipal'] as $codigo => $nome) {
+        foreach (['tributario' => 'Tributário — Gestão da Receita Municipal'] as $codigo => $nome) {
             $sistema = SistemaIntegrado::firstOrNew(['codigo' => $codigo]);
             $sistema->fill(['nome' => $nome, 'descricao' => 'Cadastrado para a demonstração integrada', 'ativo' => true]);
             $token = $sistema->gerarToken();

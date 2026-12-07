@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Portal\CidadaoPortalService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Tests\PlataformasNoLandlord;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,8 @@ use Tests\TestCase;
  */
 class PortalLoginUsuarioTest extends TestCase
 {
+    use PlataformasNoLandlord;
+
     private const CPF = '52998224725';
 
     private const SENHA = 'senha-do-usuario';
@@ -40,6 +43,7 @@ class PortalLoginUsuarioTest extends TestCase
         if (DB::transactionLevel() > 0) {
             DB::rollBack();
         }
+        $this->apagarPlataformas();
         parent::tearDown();
     }
 
@@ -252,15 +256,14 @@ class PortalLoginUsuarioTest extends TestCase
 
     public function test_rota_autenticar_pelo_documento_com_mascara(): void
     {
-        config(['portal.api_sistema' => 'portal-cidadao']);
-        $this->withoutMiddleware(\App\Http\Middleware\ResolveTenant::class);
-        DB::table('ged_sistemas_integrados')->insert([
-            'codigo' => 'portal-cidadao', 'nome' => 'Portal', 'api_token_hash' => hash('sha256', 'tok-portal'),
-            'api_token_prefix' => 'tok-port', 'ativo' => true, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        // A API do portal entra com o token de plataforma (chaves na tabela do landlord descartável).
+        $this->criarPlataformas();
+        $this->vetorEmTodas('http://portal.teste/.well-known/jwks.json');
+        \Illuminate\Support\Facades\Http::fake(['http://portal.teste/*' => \Illuminate\Support\Facades\Http::response($this->jwks())]);
+        $this->noMunicipio('paraguacu');
         $this->duplicadoExterno();
         $this->usuario();
-        $h = ['Authorization' => 'Bearer tok-portal', 'Accept' => 'application/json'];
+        $h = $this->tokenDe('portal');
 
         $this->postJson('/api/portal/cidadaos/identificar', ['documento' => '529.982.247-25'], $h)
             ->assertOk()->assertJson(['existe' => true, 'email_confirmado' => true]);

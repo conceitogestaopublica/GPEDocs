@@ -36,6 +36,11 @@ class SistemaIntegradoCadastrar extends Command
             return self::FAILURE;
         }
 
+        if (in_array($codigo, (array) config('plataforma.sistema_origem'), true)) {
+            $this->error("'{$codigo}' e o codigo de uma plataforma (ADR-0033 do portal): ela entra pelo token de plataforma, sem Sistema Integrado.");
+            return self::FAILURE;
+        }
+
         $existente = SistemaIntegrado::where('codigo', $codigo)->first();
 
         if ($existente && ! $this->option('regenerar-token')) {

@@ -13,10 +13,17 @@ use Symfony\Component\HttpFoundation\Response;
  * Valida o API token do sistema externo no header Authorization: Bearer <token>.
  * Em sucesso, injeta `sistema_integrado` no request (acessivel via $request->attributes->get).
  * Em falha, retorna 401 com JSON.
+ *
+ * Token de plataforma (ADR-0033 do portal): um JWT (tem pontos; o token de Sistema Integrado
+ * não tem) vai para AutenticaPlataforma, com os `iss` dos parâmetros da rota (`sistema.api:gpe2`).
+ * O Sistema Integrado fica para terceiros: o código reservado a uma plataforma (gpe2) não entra
+ * mais por ele.
  */
 class AutenticaSistemaIntegrado
 {
-    public function handle(Request $request, Closure $next): Response
+    public function __construct(private AutenticaPlataforma $plataforma) {}
+
+    public function handle(Request $request, Closure $next, string ...$plataformas): Response
     {
         $token = $this->extrairToken($request);
 
@@ -27,9 +34,13 @@ class AutenticaSistemaIntegrado
             ], 401);
         }
 
+        if (substr_count($token, '.') === 2) {
+            return $this->plataforma->handle($request, $next, ...$plataformas);
+        }
+
         $sistema = SistemaIntegrado::autenticar($token);
 
-        if (! $sistema) {
+        if (! $sistema || in_array($sistema->codigo, (array) config('plataforma.sistema_origem'), true)) {
             return response()->json([
                 'erro'    => 'Token inválido, expirado ou sistema inativo.',
             ], 401);

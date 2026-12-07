@@ -16,9 +16,16 @@ O cadastro é o mesmo da assinatura por link: **uma pessoa, um cadastro, uma sen
 - **Município:** pelo host, como todo o GPE Docs (`ResolveTenant`). Em desenvolvimento,
   `http://localhost:8090`.
 - **UG:** parâmetro `ug` = `ugs.portal_slug` (Configurações › Unidades Gestoras).
-- **Autenticação:** `Authorization: Bearer {token}` de um **Sistema Integrado com código
-  `portal-cidadao`** (`PORTAL_API_SISTEMA`). A chave de outro sistema integrado recebe 403, e a
-  chave do portal não vale para `api/integracoes/*`.
+- **Autenticação:** só o **token de plataforma** do portal (ADR-0033 do portal), em
+  `Authorization: Bearer {jwt}`: JWT `EdDSA` de até 60 s, feito pelo portal com a chave dele.
+  Cabeçalho `{"alg":"EdDSA","typ":"JWT","kid"}`; corpo `{"iss":"portal","aud":"gpedocs","mun","iat","exp"}`.
+  O GPE Docs confere a assinatura com a chave pública do portal (`kid`) lida do JWKS da `jwks_url`
+  da linha `portal` da tabela `plataformas` do landlord (ver `docs/integracao-externa.md`, *Chaves
+  das plataformas*), `aud`, `exp - iat ≤ 60`, até 30 s de folga de relógio e `mun` = subdomínio do
+  município do endereço chamado (`localhost` em desenvolvimento). Só `iss=portal` entra aqui.
+  Qualquer outra coisa — inclusive token de Sistema Integrado — recebe 401
+  `{ "erro": "Token de plataforma inválido." }` (o motivo vai só para o log). O antigo Sistema
+  Integrado `portal-cidadao` (`PORTAL_API_SISTEMA`) não existe mais.
 - Envie `Accept: application/json`. Erros vêm como `{ "erro": "..." }` (regras do cadastro) ou no
   formato de validação do Laravel (422).
 - **Limite de tentativas:** fica no portal (por documento + município); o portal é a única porta.
@@ -208,8 +215,8 @@ A licença emitida tem PDF com QR que abre a verificação pública `GET /ambien
 
 1. `php artisan tenant:migrate --tenant={id}` (campos `area` e `acao_fiscal`).
 2. Dar um `portal_slug` à UG.
-3. Cadastrar o Sistema Integrado `portal-cidadao` e copiar o token (exibido uma vez) para o
-   portal (`GED_API_TOKEN`, com `GED_BASE_URL` = endereço do GPE Docs do município).
+3. Nada por município para a autenticação: basta, uma vez, a `jwks_url` da linha `portal` no
+   painel *Plataformas* do GPE2 (local: `http://172.17.0.1:3001/.well-known/jwks.json`).
 4. Na Carta de Serviços, indicar a área de cada categoria e a ação fiscal dos serviços de
    autoatendimento.
 5. Migrando de um portal que já tinha a Carta: exportar no portal

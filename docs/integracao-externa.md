@@ -5,7 +5,8 @@ documentos para assinatura digital + arquivamento no GPE Docs.
 
 ## Cadastro
 
-Cada sistema externo precisa estar cadastrado e ter um API token. Use:
+Cada sistema externo **de terceiros** precisa estar cadastrado e ter um API token (o GPE2 e o
+portal não: entram pelo token de plataforma, abaixo). Use:
 
 ```bash
 php artisan ged:sistema-cadastrar gpe "GPE - Sistema de Gestao Publica"
@@ -21,6 +22,51 @@ Todas as requisições da API exigem o header:
 ```
 Authorization: Bearer {seu_token_de_64_chars}
 ```
+
+### Token de plataforma (GPE2)
+
+O **GPE2** entra **só** com o token de plataforma (ADR-0033 do portal): um JWT `EdDSA` de até 60 s,
+assinado com a chave dele, no mesmo `Authorization: Bearer`. Não há Sistema Integrado nem token por
+município para ele: o código `gpe2` é reservado (não pode ser cadastrado, e um token de Sistema
+Integrado com esse código recebe 401). O Sistema Integrado fica para **terceiros** (o tributário,
+por exemplo).
+
+- Cabeçalho `{"alg":"EdDSA","typ":"JWT","kid"}`; corpo `{"iss":"gpe2","aud":"gpedocs","mun","iat","exp"}`.
+- O GPE Docs confere a assinatura com a chave pública de (`iss`, `kid`), `aud = gpedocs`,
+  `exp - iat ≤ 60`, até 30 s de folga de relógio e `mun` = subdomínio do município do endereço
+  chamado (`localhost` em desenvolvimento).
+- Só `iss=gpe2` entra em `api/integracoes/*` (o portal tem a API dele). Falha → 401
+  `{ "erro": "Token de plataforma inválido." }`; o motivo vai só para o log.
+- Os documentos ficam com `sistema_origem = gpe2` (o código de sempre: o histórico não se divide)
+  e `plataforma_origem = gpe2`.
+
+### Chaves das plataformas
+
+Nada no `.env`. As chaves ficam na tabela `plataformas` do banco **landlord** (uma linha por
+plataforma: `portal`, `gpe2`, `gpedocs`), criada pela migration do GPE2 e gerida no painel landlord
+do GPE2 (*Plataformas*). O GPE Docs não tem tela para isso; ele:
+
+- **gera a própria chave** (linha `gpedocs`) na primeira vez que precisa assinar ou publicar, com
+  a linha travada para não gerar duas. A semente Ed25519 fica cifrada com o `APP_KEY` do GPE Docs
+  (o GPE2 não a abre) e nunca sai por rota nenhuma. O `kid` é `gpedocs-AAAAMMDDhhmmss`;
+- **troca a chave** quando o painel do GPE2 marca `trocar_solicitada_em`: na próxima vez que for
+  assinar, gera outra, põe a pública antiga em `anteriores` (aceita por mais 24 h) e limpa o pedido;
+- marca `ultimo_uso_em` ao assinar, no máximo uma vez por minuto;
+- lê a pública do **GPE2** direto da linha `gpe2` do landlord (cache 60 s) e a do **portal** pelo
+  JWKS da `jwks_url` da linha `portal` (cache 10 min). `kid` desconhecido faz buscar de novo, no
+  máximo uma vez por minuto por plataforma. Valem a atual e as `anteriores` não vencidas.
+
+Se o `APP_KEY` do GPE Docs mudar, a chave dele fica ilegível e as assinaturas falham (com log): peça
+a troca da chave no painel do GPE2.
+
+### Rotas sem município
+
+Valem em qualquer endereço do GPE Docs (não resolvem o tenant), sem sessão e sem login:
+
+| Rota | O que faz |
+|---|---|
+| `GET /.well-known/jwks.json` | `{"keys":[{"kty":"OKP","crv":"Ed25519","x","kid","use":"sig","alg":"EdDSA"}, ...]}` — a pública atual e as anteriores válidas, com `Cache-Control: public, max-age=300`. Sem chave ainda, gera. |
+| `GET /api/plataforma/ping` | "Testar ligação" do painel: exige `Bearer` de outra plataforma conhecida (`portal` ou `gpe2`) com `aud=gpedocs` e no prazo (não confere `mun`) → `200 {"plataforma":"gpedocs","de":"<iss>"}`; senão 401. Não devolve dado nenhum. |
 
 ## Endpoints
 
@@ -58,7 +104,8 @@ Envia um documento para assinatura.
 | campo | obrigatório | descrição |
 |---|---|---|
 | `tipo` | sim | Nome do tipo documental cadastrado no GPE Docs (ex: "Empenho", "Liquidação") |
-| `ug_codigo` | sim | Código da UG destinatária (multi-tenant) |
+| `ug_codigo` | sim* | Código da UG destinatária (multi-tenant) |
+| `gestora_id` | sim* | *Ou*, sem `ug_codigo`: id da gestora no GPE2. A UG é a importada dela (`ugs.legado_orgao_id`); sem UG ligada → 422 |
 | `numero` | sim | Número externo no sistema de origem (ex: "2026/000123") |
 | `nome` | sim | Nome de exibição |
 | `descricao` | não | Texto livre |
@@ -317,6 +364,16 @@ if (! crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-g
     return res.status(401).send('Assinatura invalida');
 }
 ```
+
+**Documento do GPE2:** o aviso vai para o GPE2 do município (`GPE2_URL_TEMPLATE` com o
+subdomínio do tenant + `/webhooks/gpedocs/receber`), não para o `callback_url` do corpo, e **só
+com o token de plataforma**, nunca com HMAC: `Authorization: Bearer <jwt>` assinado pela chave do
+GPE Docs (`iss=gpedocs`, `aud=gpe2`, `mun` = primeira parte do host chamado, e `sha` = SHA-256 do
+corpo cru em base64url). `X-GpeDocs-Sistema` e `X-GpeDocs-Evento` continuam. Todos os eventos são
+enviados. O documento guarda a origem em `ged_documentos.plataforma_origem` (`php artisan
+tenant:migrate`); os documentos `gpe2` de antes do token de plataforma (sem essa coluna
+preenchida) também passam a receber o aviso com o JWT, no `callback_url` que tinham. O HMAC
+(`X-GpeDocs-Signature`) fica para os sistemas de terceiros.
 
 O `WEBHOOK_SECRET` é exibido **uma única vez** no cadastro/regeneração do sistema —
 guarde com o mesmo cuidado que o API token. Pode ser regenerado independentemente do

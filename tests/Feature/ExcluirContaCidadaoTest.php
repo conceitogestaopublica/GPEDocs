@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Http\Middleware\ResolveTenant;
 use App\Models\Portal\Cidadao;
 use App\Models\User;
 use App\Services\Portal\CidadaoPortalService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Tests\PlataformasNoLandlord;
 use Tests\TestCase;
 
 /**
@@ -25,12 +25,17 @@ use Tests\TestCase;
  *     DB_USERNAME=postgres DB_PASSWORD=teste
  *   php artisan migrate --database=pgsql --path=database/migrations --force
  *   php artisan test --filter=ExcluirContaCidadaoTest
+ *
+ * As rotas da API do portal usam o token de plataforma, com as chaves na tabela `plataformas` do
+ * landlord: nos testes, a conexão landlord aponta para o mesmo banco descartável
+ * (LANDLORD_DB_HOST, LANDLORD_DB_PORT, LANDLORD_DB_DATABASE, LANDLORD_DB_USERNAME,
+ * LANDLORD_DB_PASSWORD iguais aos DB_*) — nunca para o landlord real.
  */
 class ExcluirContaCidadaoTest extends TestCase
 {
-    private const CPF = '52998224725';
+    use PlataformasNoLandlord;
 
-    private const TOKEN_PORTAL = 'token-do-portal-para-teste';
+    private const CPF = '52998224725';
 
     private CidadaoPortalService $servico;
 
@@ -50,6 +55,7 @@ class ExcluirContaCidadaoTest extends TestCase
         if (DB::transactionLevel() > 0) {
             DB::rollBack();
         }
+        $this->apagarPlataformas();
         parent::tearDown();
     }
 
@@ -252,21 +258,21 @@ class ExcluirContaCidadaoTest extends TestCase
 
     // ── Rota da API ─────────────────────────────────────────────────────────────────────────
 
-    private function comToken(string $codigo = 'portal-cidadao'): array
+    /** A API do portal no município `paraguacu`, com o token de plataforma de `$iss`. */
+    private function comToken(string $iss = 'portal'): array
     {
-        $token = $codigo === 'portal-cidadao' ? self::TOKEN_PORTAL : 'token-de-outro-sistema';
-        DB::table('ged_sistemas_integrados')->insert([
-            'codigo' => $codigo, 'nome' => $codigo, 'api_token_hash' => hash('sha256', $token),
-            'api_token_prefix' => substr($token, 0, 8), 'ativo' => true, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        if (! $this->plataformasCriadas) {
+            $this->criarPlataformas();
+            $this->vetorEmTodas('http://portal.teste/.well-known/jwks.json');
+            \Illuminate\Support\Facades\Http::fake(['http://portal.teste/*' => \Illuminate\Support\Facades\Http::response($this->jwks())]);
+            $this->noMunicipio('paraguacu');
+        }
 
-        return ['Authorization' => 'Bearer '.$token, 'Accept' => 'application/json'];
+        return $this->tokenDe($iss);
     }
 
     public function test_rota_exclui_e_a_conta_deixa_de_existir_para_o_portal(): void
     {
-        config(['portal.api_sistema' => 'portal-cidadao']);
-        $this->withoutMiddleware(ResolveTenant::class);
         $headers = $this->comToken();
         $c = $this->cidadao();
         $this->solicitacao($c->id);
@@ -284,8 +290,6 @@ class ExcluirContaCidadaoTest extends TestCase
 
     public function test_rota_sem_registros_responde_apagado(): void
     {
-        config(['portal.api_sistema' => 'portal-cidadao']);
-        $this->withoutMiddleware(ResolveTenant::class);
         $c = $this->cidadao();
 
         $this->postJson("/api/portal/cidadaos/{$c->id}/excluir", [], $this->comToken())
@@ -294,19 +298,20 @@ class ExcluirContaCidadaoTest extends TestCase
 
     public function test_rota_so_aceita_o_sistema_do_portal(): void
     {
-        config(['portal.api_sistema' => 'portal-cidadao']);
-        $this->withoutMiddleware(ResolveTenant::class);
         $c = $this->cidadao();
 
+        $this->postJson("/api/portal/cidadaos/{$c->id}/excluir", [], $this->comToken('gpe2'))->assertUnauthorized();
         $this->postJson("/api/portal/cidadaos/{$c->id}/excluir", [], ['Accept' => 'application/json'])->assertUnauthorized();
-        $this->postJson("/api/portal/cidadaos/{$c->id}/excluir", [], $this->comToken('gpe2'))->assertForbidden();
-        $this->assertTrue(Cidadao::find($c->id)->ativo, 'nenhuma das duas pode ter excluído');
+        // O antigo Sistema Integrado do portal não existe mais: o token dele também é 401.
+        DB::table('ged_sistemas_integrados')->insert(['codigo' => 'portal-cidadao', 'nome' => 'Portal', 'api_token_hash' => hash('sha256', 'token-antigo'),
+            'api_token_prefix' => 'token-an', 'ativo' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $this->postJson("/api/portal/cidadaos/{$c->id}/excluir", [], ['Authorization' => 'Bearer token-antigo', 'Accept' => 'application/json'])
+            ->assertUnauthorized();
+        $this->assertTrue(Cidadao::find($c->id)->ativo, 'nenhuma das três pode ter excluído');
     }
 
     public function test_rota_com_id_inexistente_responde_404(): void
     {
-        config(['portal.api_sistema' => 'portal-cidadao']);
-        $this->withoutMiddleware(ResolveTenant::class);
 
         $this->postJson('/api/portal/cidadaos/999999999/excluir', [], $this->comToken())->assertNotFound();
     }

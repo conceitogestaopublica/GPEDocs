@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Documento;
 use App\Models\SistemaIntegrado;
 use App\Models\WebhookLog;
+use App\Services\Plataforma\TokenPlataforma;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -20,6 +21,11 @@ use Throwable;
  *   - assinatura.individual         (cada signatario individual assinou)
  *   - assinatura.recusada           (signatario recusou)
  *   - assinatura.todas_concluidas   (todas concluidas — disparado uma vez)
+ *
+ * Documento de uma plataforma (ADR-0033 do portal) — `plataforma_origem`, ou o `sistema_origem`
+ * reservado a ela (gpe2, também nos documentos de antes do token de plataforma): vai com
+ * `Authorization: Bearer <jwt>` (iss=gpedocs, aud=plataforma, `sha` do corpo), nunca com HMAC, e
+ * sem depender do cadastro do Sistema Integrado. O HMAC fica para os sistemas de terceiros.
  *
  * Uso:
  *   app(WebhookDispatcher::class)->disparar($documento, 'assinatura.todas_concluidas', $payload);
@@ -35,8 +41,10 @@ class WebhookDispatcher
             return false; // documento nao veio de sistema externo, sem callback
         }
 
-        $sistema = SistemaIntegrado::where('codigo', $documento->sistema_origem)->first();
-        if (! $sistema || ! $sistema->ativo) {
+        $plataforma = $documento->plataforma_origem
+            ?: array_search($documento->sistema_origem, (array) config('plataforma.sistema_origem'), true) ?: null;
+        $sistema = $plataforma ? null : SistemaIntegrado::where('codigo', $documento->sistema_origem)->first();
+        if (! $plataforma && (! $sistema || ! $sistema->ativo)) {
             Log::warning('Webhook nao enviado: sistema nao encontrado/ativo', [
                 'sistema'   => $documento->sistema_origem,
                 'documento' => $documento->id,
@@ -45,8 +53,8 @@ class WebhookDispatcher
             return false;
         }
 
-        // Filtragem por eventos: sistema escolhe o que receber
-        if (! $sistema->escuta($evento)) {
+        // Filtragem por eventos: sistema escolhe o que receber (a plataforma recebe todos)
+        if ($sistema && ! $sistema->escuta($evento)) {
             return false;
         }
 
@@ -63,15 +71,15 @@ class WebhookDispatcher
         ], $payloadExtra);
 
         $payloadJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $signature = $sistema->webhook_secret ? $sistema->assinarPayload($payloadJson) : null;
+        $signature = $sistema?->webhook_secret ? $sistema->assinarPayload($payloadJson) : null;
 
         $log = WebhookLog::create([
-            'sistema_origem'   => $sistema->codigo,
+            'sistema_origem'   => $documento->sistema_origem,
             'documento_id'     => $documento->id,
             'evento'           => $evento,
             'callback_url'     => $documento->callback_url,
             'payload'          => $payload,
-            'signature_header' => $signature,
+            'signature_header' => $plataforma ? 'Bearer (token de plataforma)' : $signature,
             'enviado_em'       => now(),
             'tentativas'       => 1,
         ]);
@@ -79,12 +87,18 @@ class WebhookDispatcher
         $inicio = microtime(true);
 
         try {
+            // Sem conseguir assinar (landlord fora, chave ilegível), cai no catch: vira log de falha,
+            // não erro na assinatura do documento.
+            $autorizacao = $plataforma
+                ? 'Bearer '.app(TokenPlataforma::class)->paraChamar($plataforma, $documento->callback_url, $payloadJson)
+                : null;
             $resp = Http::timeout(10)
                 ->retry(2, 500, throw: false)
                 ->withHeaders(array_filter([
                     'Content-Type'        => 'application/json',
+                    'Authorization'       => $autorizacao,
                     'X-GpeDocs-Signature' => $signature,
-                    'X-GpeDocs-Sistema'   => $sistema->codigo,
+                    'X-GpeDocs-Sistema'   => $documento->sistema_origem,
                     'X-GpeDocs-Evento'    => $evento,
                 ]))
                 ->withBody($payloadJson, 'application/json')
@@ -116,7 +130,7 @@ class WebhookDispatcher
                 'duracao_ms' => (int) ((microtime(true) - $inicio) * 1000),
             ]);
             Log::warning('Webhook falhou', [
-                'sistema'   => $sistema->codigo,
+                'sistema'   => $documento->sistema_origem,
                 'documento' => $documento->id,
                 'evento'    => $evento,
                 'erro'      => $e->getMessage(),

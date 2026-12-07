@@ -28,6 +28,7 @@ use Illuminate\Support\Str;
  *     {
  *       "tipo": "empenho",                       // codigo do tipo documental no GPE Docs
  *       "ug_codigo": "UG-001",                   // codigo da UG (multi-tenant)
+ *       "gestora_id": 3,                         // ou: id da gestora no GPE2 (ugs.legado_orgao_id)
  *       "numero": "2026/000123",                 // numero externo do sistema
  *       "nome": "Empenho 2026/000123",           // nome de exibicao
  *       "descricao": "...",
@@ -37,7 +38,7 @@ use Illuminate\Support\Str;
  *         { "cpf": "12345678900", "ordem": 1 },
  *         { "cpf": "98765432100", "ordem": 2 }
  *       ],
- *       "callback_url": "https://gpe.exemplo.com/webhooks/assinatura",
+ *       "callback_url": "https://gpe.exemplo.com/webhooks/assinatura", // ignorado com token de plataforma
  *       "pasta_codigo": "EMPENHOS"               // opcional — pasta de arquivamento
  *     }
  *
@@ -51,10 +52,13 @@ class IntegracaoDocumentoController extends Controller
     {
         /** @var SistemaIntegrado $sistema */
         $sistema = $request->attributes->get('sistema_integrado');
+        // Token de plataforma (ADR-0033 do portal): o aviso vai para a plataforma, assinado pela chave.
+        $plataforma = $request->attributes->get('plataforma');
 
         $validated = $request->validate([
             'tipo'           => ['required', 'string', 'max:100'],
-            'ug_codigo'      => ['required', 'string', 'max:20'],
+            'ug_codigo'      => ['required_without:gestora_id', 'nullable', 'string', 'max:20'],
+            'gestora_id'     => ['required_without:ug_codigo', 'nullable', 'integer'],
             'numero'         => ['required', 'string', 'max:100'],
             'nome'           => ['required', 'string', 'max:255'],
             'descricao'      => ['nullable', 'string'],
@@ -84,11 +88,11 @@ class IntegracaoDocumentoController extends Controller
             'sequencial'     => ['nullable', 'boolean'], // true: cada signatario so assina apos os de ordem menor
         ]);
 
-        // 1. Resolve UG por codigo — consultas antes da transação: os 422 abaixo saíam
-        //    com a transação aberta.
-        $ug = \App\Models\Ug::where('codigo', $validated['ug_codigo'])->first();
-        if (! $ug) {
-            return response()->json(['erro' => "UG não encontrada: {$validated['ug_codigo']}"], 422);
+        // 1. Resolve UG por codigo (ou pela gestora do GPE2) — consultas antes da transação:
+        //    os 422 abaixo saíam com a transação aberta.
+        $ug = $this->ugDaChamada($validated);
+        if (! $ug instanceof \App\Models\Ug) {
+            return $ug;
         }
 
         // 2. Resolve tipo documental — busca por nome (case-insensitive) ou por sistema_origem
@@ -228,8 +232,8 @@ class IntegracaoDocumentoController extends Controller
                 'sistema_origem'     => $sistema->codigo,
                 'numero_externo'     => $validated['numero'],
                 'metadados_externos' => $validated['metadados'] ?? null,
-                'callback_url'       => $validated['callback_url'] ?? null,
-            ]);
+                'callback_url'       => $this->avisoDaPlataforma($plataforma) ?? $validated['callback_url'] ?? null,
+            ] + ($plataforma ? ['plataforma_origem' => $plataforma] : []));
 
             Versao::create([
                 'documento_id' => $documento->id,
@@ -753,7 +757,7 @@ class IntegracaoDocumentoController extends Controller
      * cria uma nova Versao no documento existente (não duplica).
      *
      * POST /api/integracoes/arquivos
-     *   { "tipo", "ug_codigo", "numero", "nome", "arquivo_base64", "mime_type",
+     *   { "tipo", "ug_codigo" (ou "gestora_id"), "numero", "nome", "arquivo_base64", "mime_type",
      *     "extensao"?, "pasta_codigo"?, "descricao"?, "classificacao"?, "metadados"? }
      */
     public function arquivar(Request $request): JsonResponse
@@ -763,7 +767,8 @@ class IntegracaoDocumentoController extends Controller
 
         $validated = $request->validate([
             'tipo'           => ['required', 'string', 'max:100'],
-            'ug_codigo'      => ['required', 'string', 'max:20'],
+            'ug_codigo'      => ['required_without:gestora_id', 'nullable', 'string', 'max:20'],
+            'gestora_id'     => ['required_without:ug_codigo', 'nullable', 'integer'],
             'numero'         => ['required', 'string', 'max:100'],
             'nome'           => ['required', 'string', 'max:255'],
             'arquivo_base64' => ['required', 'string'],
@@ -775,9 +780,9 @@ class IntegracaoDocumentoController extends Controller
             'metadados'      => ['nullable', 'array'],
         ]);
 
-        $ug = \App\Models\Ug::where('codigo', $validated['ug_codigo'])->first();
-        if (! $ug) {
-            return response()->json(['erro' => "UG não encontrada: {$validated['ug_codigo']}"], 422);
+        $ug = $this->ugDaChamada($validated);
+        if (! $ug instanceof \App\Models\Ug) {
+            return $ug;
         }
 
         $tipoDoc = TipoDocumental::where('ativo', true)
@@ -909,7 +914,35 @@ class IntegracaoDocumentoController extends Controller
         ]);
     }
 
-    /** Usuário-sistema (tipo externo) que consta como autor dos arquivos de uma integração. */
+    /**
+     * UG da chamada: pelo `ug_codigo` ou, sem ele, pela gestora do GPE2 (`gestora_id` =
+     * ugs.legado_orgao_id, ADR-0033 do portal). Sem UG, a resposta 422.
+     */
+    private function ugDaChamada(array $validated): \App\Models\Ug|JsonResponse
+    {
+        if (! empty($validated['ug_codigo'])) {
+            return \App\Models\Ug::where('codigo', $validated['ug_codigo'])->first()
+                ?? response()->json(['erro' => "UG não encontrada: {$validated['ug_codigo']}"], 422);
+        }
+
+        return \App\Models\Ug::where('legado_orgao_id', $validated['gestora_id'])->orderBy('id')->first()
+            ?? response()->json(['erro' => "Nenhuma UG ligada à gestora {$validated['gestora_id']} do GPE2. Importe a UG do GPE2 ou envie ug_codigo."], 422);
+    }
+
+    /**
+     * Para quem entrou com o token de plataforma do GPE2, o aviso de assinatura vai para o GPE2
+     * do município (GPE2_URL_TEMPLATE + a rota de webhook dele), e não para o callback_url do corpo.
+     */
+    private function avisoDaPlataforma(?string $plataforma): ?string
+    {
+        if ($plataforma !== 'gpe2') {
+            return null;
+        }
+        $base = str_replace('{municipio}', (string) app(\App\Tenant\TenantContext::class)->subdomain(), (string) config('plataforma.gpe2_url_template'));
+
+        return rtrim($base, '/').config('plataforma.gpe2_webhook');
+    }
+
     /**
      * Documento do sistema de origem pelo número externo. O número volta a ser usado
      * depois de um cancelamento, então pode haver mais de um: vale o não cancelado
@@ -925,6 +958,7 @@ class IntegracaoDocumentoController extends Controller
             ->first();
     }
 
+    /** Usuário-sistema (tipo externo) que consta como autor dos arquivos de uma integração. */
     private function usuarioDoSistema(SistemaIntegrado $sistema, int $ugId): User
     {
         $email = 'sistema-' . strtolower($sistema->codigo) . '@externo.local';

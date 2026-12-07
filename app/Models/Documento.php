@@ -42,6 +42,7 @@ class Documento extends Model
         'numero_externo',
         'metadados_externos',
         'callback_url',
+        'plataforma_origem',
         'callback_executado',
         'callback_executado_em',
     ];
