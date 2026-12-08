@@ -75,11 +75,10 @@ O marcador sozinho num campo do corpo mantém o tipo (número, nulo). Dentro de 
 
 ---
 
-## 2. Contrato do GPE Tributário: rotas a criar no Tributário
+## 2. Contrato do GPE Tributário
 
-O adaptador "GPE Tributário" do GED já vem configurado com estas rotas. **O Tributário precisa
-implementá-las.** Hoje as rotas de obra, guia e imóvel exigem login de usuário, então não servem
-para outro sistema.
+O adaptador "GPE Tributário" do GED já vem configurado com estas rotas (módulo `integracao-ged` do
+Tributário, ADR-0086 de lá). No GED, informe só o endereço do Tributário e o token.
 
 ### Regras gerais
 
@@ -87,10 +86,10 @@ para outro sistema.
 
 **Autenticação**
 
-- Header `X-Integracao-Token`, com o guard `IntegracaoTokenGuard` que já existe (consumidor em
-  `config/contabil/integracao/consumidores`).
-- Controller `@Public()` + `@UseGuards(IntegracaoTokenGuard)`.
-- Criar um consumidor "GPE Docs" e informar o token no GED.
+- Header `X-Integracao-Token` com o token de um consumidor de integração do Tributário
+  (`config/contabil/integracao/consumidores`).
+- Crie um consumidor "GPE Docs" no Tributário e informe o token no GED.
+- Cada consumidor só consulta o que ele mesmo pediu; o resto responde 404.
 
 **Município**
 
@@ -106,8 +105,8 @@ para outro sistema.
 - Registro não encontrado: 404. O GED mostra "não encontrado".
 - `pdf_url` pode ser relativo ao prefixo `/api/v1` (`/integracao/ged/guias/{id}/pdf`) ou absoluto.
 
-**Processo do GED:** gravar o número recebido (`processo`) nos registros criados (guia, alvará,
-habite-se, ordem de serviço) para mandar de volta nos eventos.
+**Processo do GED:** o Tributário grava o número recebido (`processo`) nos registros criados e o
+devolve nos eventos. O mesmo pedido para o mesmo processo devolve o registro que já existe.
 
 ### Rotas
 
@@ -118,10 +117,10 @@ habite-se, ordem de serviço) para mandar de volta nos eventos.
 | `POST /guias` | lança a taxa e emite a guia (`taxa/lancamentos`) | guia (seção 1) |
 | `GET /guias/{id}` | situação da guia (`arrecadacao/guias/:id`) | guia |
 | `GET /guias/{id}/pdf` | PDF da guia (`arrecadacao/guias/:id/pdf?modelo=dam`) | `application/pdf` |
-| `POST /documentos/{tipo}` | `alvara_construcao`: prévia + efetivação (`obra/alvaras/previa` e `efetivar`); `habitese`: idem com o alvará do imóvel; `certidao`: `POST certidoes` | documento (seção 1) |
+| `POST /documentos/{tipo}` | `alvara_construcao`: prévia + efetivação; `habitese`: idem, com o alvará do imóvel; `certidao`: certidão cadastral do imóvel | documento (seção 1) |
 | `GET /documentos/{tipo}/{id}` | situação do documento | documento |
-| `GET /documentos/{tipo}/{id}/pdf` | PDF oficial (certidão `ALVARA_CONSTRUCAO` / `HABITE_SE` em `certidoes/:id/pdf`) | `application/pdf` |
-| `POST /fiscalizacoes` | ordem de fiscalização de obras/posturas: ação fiscal com alvo IMÓVEL ou ordem de serviço | `{id_externo, numero, situacao}` |
+| `GET /documentos/{tipo}/{id}/pdf` | PDF oficial (para alvará e habite-se, a certidão de alvará/habite-se) | `application/pdf` |
+| `POST /fiscalizacoes` | abre uma ordem de serviço de fiscalização, aguardando aceite | `{id_externo, numero, situacao}` |
 
 ### Corpos
 
@@ -133,8 +132,9 @@ habite-se, ordem de serviço) para mandar de volta nos eventos.
   "vencimento": "AAAA-MM-DD ou null" }
 ```
 
-- `valor` null: o Tributário calcula pela fórmula da taxa.
-- O contribuinte é achado pelo documento. Se não existir, criar como contribuinte eventual.
+- `taxa`: o `codigo` do Tipo de Taxa no Tributário.
+- `valor` null: o Tributário calcula pela fórmula da taxa. Sem `vencimento`: 30 dias.
+- O contribuinte é achado pelo documento; se não existir, vira contribuinte eventual.
 - O imóvel é achado pela inscrição.
 
 **`POST /documentos/{tipo}`**
@@ -145,9 +145,9 @@ habite-se, ordem de serviço) para mandar de volta nos eventos.
   "observacao": "…" }
 ```
 
-- Alvará: `areaAutorizada` = `area`; tipo de construção padrão do parâmetro. A efetivação emite a guia; ela entra no evento.
-- Habite-se: usa o alvará efetivado do imóvel; `tipo` TOTAL quando `area` cobre o saldo, PARCIAL quando não.
-- Campos novos sugeridos em `AlvaraConstrucao`/`Habitese`: `processoExterno`, `respTecnicoNome`, `respTecnicoRegistro`. Também são necessários ao Sisobra.
+- Alvará: área autorizada = `area`; tipo de construção = o padrão do Parâmetro de Obra (sem ele, o
+  pedido é recusado). A efetivação emite a guia, que entra no evento.
+- Habite-se: usa o alvará efetivado do imóvel; TOTAL quando `area` cobre o saldo, PARCIAL quando não.
 
 **`POST /fiscalizacoes`**
 
@@ -158,12 +158,12 @@ habite-se, ordem de serviço) para mandar de volta nos eventos.
 
 ### Eventos: o Tributário avisa o GED
 
-O Tributário não tem hoje aviso para outros sistemas. Quando uma guia, alvará, habite-se ou ordem
-de fiscalização ligada a um processo do GED mudar, o Tributário chama:
+Quando uma guia, alvará, habite-se, certidão ou ordem de fiscalização pedida pelo GED muda, o
+Tributário chama:
 
 ```
 POST {endereço do GED}/api/integracoes/tributario/eventos
-Authorization: Bearer {token do "sistema integrado" criado no GED para o Tributário}
+Authorization: Bearer {token de API do sistema integrado do Tributário no GED}
 Content-Type: application/json
 
 {
@@ -177,14 +177,20 @@ Content-Type: application/json
 }
 ```
 
-**Quando disparar**
+O endereço aparece no GED em **GPE Config › Integrações › Sistema tributário**, card *Retorno do
+tributário (eventos)*, com os últimos eventos recebidos.
 
-- `guia.paga`: na baixa (CNAB, conciliação, PIX).
-- `documento.emitido`: na efetivação do alvará ou habite-se, ou na emissão da certidão.
-- `documento.cancelado`: no cancelamento ou na baixa.
-- `fiscalizacao.atualizada`: na mudança de situação da OS ou da ação fiscal.
+**No Tributário:**
 
-O `IntegracaoConsumidor.urlDestino` (hoje sem uso) pode guardar o endereço do GED e o token.
+- Uma rotina a cada minuto compara cada registro pedido pelo GED com o último aviso e manda o evento
+  quando muda (baixa por CNAB, PIX ou balcão, cancelamento, vencimento, emissão). Liga com
+  `JOB_INTEGRACAO_GED_AVISOS_ENABLED=true`.
+- Endereço e token de eventos ficam no consumidor:
+  `PATCH /api/v1/config/integracao-ged/consumidores/{id}/eventos` `{ url, token }`.
+- Falha volta à fila com intervalo crescente (cerca de 18 h). Esgotados:
+  `POST /api/v1/config/integracao-ged/avisos/reprocessar` (permissão `contabil:gerenciar`).
+- `documento.emitido` vai com o PDF em `pdf_base64`. Alvará e habite-se não têm cancelamento no
+  Tributário: `documento.cancelado` sai na baixa provisória.
 
 **Respostas do GED**
 
@@ -195,9 +201,8 @@ O `IntegracaoConsumidor.urlDestino` (hoje sem uso) pode guardar o endereço do G
 | 401 | — | token errado |
 | 422 | — | dados inválidos |
 
-**Reenvio:** é seguro repetir o mesmo evento.
-
-Sem eventos, o GED atualiza a situação quando o servidor clica em "atualizar" no processo.
+Repetir o mesmo evento é seguro. Sem eventos, o GED atualiza a situação quando o servidor clica em
+"atualizar" no processo.
 
 ---
 

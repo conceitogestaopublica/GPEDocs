@@ -1,72 +1,74 @@
 # Integração com Sistemas Externos
 
-API REST para sistemas externos (GPE, RH, Patrimônio, etc) enviarem
-documentos para assinatura digital + arquivamento no GPE Docs.
+API REST (`/api/integracoes/*`) para outros sistemas enviarem documentos ao GPE Docs, para
+assinatura ou só para arquivar. Toda chamada leva `Authorization: Bearer <token>` e responde JSON.
 
-## Cadastro
+Há dois tipos de token:
 
-Cada sistema externo **de terceiros** precisa estar cadastrado e ter um API token (o GPE2 e o
-portal não: entram pelo token de plataforma, abaixo). Use:
+| Quem | Token | Onde se configura |
+|---|---|---|
+| GPE2 | Token de plataforma (JWT curto) | Tela *Plataformas* do painel landlord do GPE2 |
+| Terceiros (tributário, RH...) | Token de API de Sistema Integrado | GPE Config › Integrações › Sistemas Integrados |
+
+O portal do cidadão também usa token de plataforma, mas na API dele (`docs/api-portal-cidadao.md`).
+
+## Token de API (terceiros)
+
+Cadastre o sistema na tela **Sistemas Integrados** ou no terminal:
 
 ```bash
-php artisan ged:sistema-cadastrar gpe "GPE - Sistema de Gestao Publica"
+php artisan ged:sistema-cadastrar rh "RH - Recursos Humanos"
+php artisan ged:sistema-cadastrar rh --regenerar-token   # invalida o anterior
 ```
 
-O token é exibido **uma única vez** no console. Guarde-o.
-Para regenerar: `--regenerar-token` (invalida o anterior).
+O token (64 caracteres) aparece **uma única vez**. O GPE Docs guarda só o hash SHA-256. Também é
+aceito no header `X-Api-Token`. Sistema inativo ou token errado → 401
+`{ "erro": "Token inválido, expirado ou sistema inativo." }`. O código `gpe2` é reservado: não pode
+ser cadastrado e um token com ele recebe 401.
 
-## Autenticação
+## Token de plataforma (GPE2)
 
-Todas as requisições da API exigem o header:
-
-```
-Authorization: Bearer {seu_token_de_64_chars}
-```
-
-### Token de plataforma (GPE2)
-
-O **GPE2** entra **só** com o token de plataforma (ADR-0033 do portal): um JWT `EdDSA` de até 60 s,
-assinado com a chave dele, no mesmo `Authorization: Bearer`. Não há Sistema Integrado nem token por
-município para ele: o código `gpe2` é reservado (não pode ser cadastrado, e um token de Sistema
-Integrado com esse código recebe 401). O Sistema Integrado fica para **terceiros** (o tributário,
-por exemplo).
+JWT `EdDSA` (Ed25519) de até 60 s, assinado pela plataforma que chama (ADR-0033 do portal).
 
 - Cabeçalho `{"alg":"EdDSA","typ":"JWT","kid"}`; corpo `{"iss":"gpe2","aud":"gpedocs","mun","iat","exp"}`.
-- O GPE Docs confere a assinatura com a chave pública de (`iss`, `kid`), `aud = gpedocs`,
-  `exp - iat ≤ 60`, até 30 s de folga de relógio e `mun` = subdomínio do município do endereço
-  chamado (`localhost` em desenvolvimento).
-- Só `iss=gpe2` entra em `api/integracoes/*` (o portal tem a API dele). Falha → 401
-  `{ "erro": "Token de plataforma inválido." }`; o motivo vai só para o log.
-- Os documentos ficam com `sistema_origem = gpe2` (o código de sempre: o histórico não se divide)
-  e `plataforma_origem = gpe2`.
+- O GPE Docs confere: chave pública de (`iss`, `kid`), `aud = gpedocs`, `exp - iat ≤ 60`, até 30 s de
+  folga de relógio e `mun` = subdomínio do município do endereço chamado (`localhost` para localhost
+  ou IP).
+- Em `api/integracoes/*` só entra `iss=gpe2`. Falha → 401 `{ "erro": "Token de plataforma inválido." }`;
+  o motivo vai para o log.
+- Os documentos ficam com `sistema_origem = gpe2` e `plataforma_origem = gpe2`.
+- A UG vem de `gestora_id` (a UG com `ugs.legado_orgao_id` igual, preenchido por `docs:importar-estrutura`).
 
 ### Chaves das plataformas
 
-Nada no `.env`. As chaves ficam na tabela `plataformas` do banco **landlord** (uma linha por
-plataforma: `portal`, `gpe2`, `gpedocs`), criada pela migration do GPE2 e gerida no painel landlord
-do GPE2 (*Plataformas*). O GPE Docs não tem tela para isso; ele:
+Nenhuma chave no `.env`. As chaves ficam na tabela `plataformas` do banco **landlord** (linhas
+`portal`, `gpe2` e `gpedocs`), criada e gerida pelo GPE2 (tela *Plataformas*). O GPE Docs não tem
+tela para isso.
 
-- **gera a própria chave** (linha `gpedocs`) na primeira vez que precisa assinar ou publicar, com
-  a linha travada para não gerar duas. A semente Ed25519 fica cifrada com o `APP_KEY` do GPE Docs
-  (o GPE2 não a abre) e nunca sai por rota nenhuma. O `kid` é `gpedocs-AAAAMMDDhhmmss`;
-- **troca a chave** quando o painel do GPE2 marca `trocar_solicitada_em`: na próxima vez que for
-  assinar, gera outra, põe a pública antiga em `anteriores` (aceita por mais 24 h) e limpa o pedido;
-- marca `ultimo_uso_em` ao assinar, no máximo uma vez por minuto;
-- lê a pública do **GPE2** direto da linha `gpe2` do landlord (cache 60 s) e a do **portal** pelo
-  JWKS da `jwks_url` da linha `portal` (cache 10 min). `kid` desconhecido faz buscar de novo, no
-  máximo uma vez por minuto por plataforma. Valem a atual e as `anteriores` não vencidas.
+| Chave | Como o GPE Docs obtém |
+|---|---|
+| Própria (`gpedocs`) | Gera na primeira vez que precisa. A semente fica cifrada com o `APP_KEY` do GPE Docs. `kid` = `gpedocs-AAAAMMDDhhmmss` |
+| GPE2 | Direto da linha `gpe2` do landlord (cache 60 s) |
+| Portal | Pelo JWKS da `jwks_url` da linha `portal` (cache 10 min). Produção: `https://admin-portal.gpecloud.com.br/.well-known/jwks.json` |
 
-Se o `APP_KEY` do GPE Docs mudar, a chave dele fica ilegível e as assinaturas falham (com log): peça
-a troca da chave no painel do GPE2.
+- `kid` desconhecido faz buscar de novo (no máximo uma vez por minuto por plataforma).
+- **Troca:** quando o painel marca `trocar_solicitada_em`, o GPE Docs gera outra chave na próxima
+  assinatura. A pública antiga continua aceita por 24 h.
+- Se o `APP_KEY` mudar, a chave própria fica ilegível e as assinaturas falham (com log): peça a troca
+  no painel do GPE2.
 
 ### Rotas sem município
 
-Valem em qualquer endereço do GPE Docs (não resolvem o tenant), sem sessão e sem login:
+Valem em qualquer endereço do GPE Docs, sem login:
 
 | Rota | O que faz |
 |---|---|
-| `GET /.well-known/jwks.json` | `{"keys":[{"kty":"OKP","crv":"Ed25519","x","kid","use":"sig","alg":"EdDSA"}, ...]}` — a pública atual e as anteriores válidas, com `Cache-Control: public, max-age=300`. Sem chave ainda, gera. |
-| `GET /api/plataforma/ping` | "Testar ligação" do painel: exige `Bearer` de outra plataforma conhecida (`portal` ou `gpe2`) com `aud=gpedocs` e no prazo (não confere `mun`) → `200 {"plataforma":"gpedocs","de":"<iss>"}`; senão 401. Não devolve dado nenhum. |
+| `GET /.well-known/jwks.json` | `{"keys":[{"kty":"OKP","crv":"Ed25519","x","kid","use":"sig","alg":"EdDSA"}]}`: a pública atual e as anteriores válidas. `Cache-Control: public, max-age=300` |
+| `GET /api/plataforma/ping` | "Testar ligação" do painel. Exige token de `portal` ou `gpe2` com `aud=gpedocs` no prazo (não confere `mun`) → `200 {"plataforma":"gpedocs","de":"<iss>"}`; senão 401 |
+
+**nginx de produção:** inclua em cada bloco `server` a regra de
+`docker/nginx/producao-jwks.conf.exemplo`. Sem ela, a regra que nega arquivos com ponto
+(`location ~ /\.`) devolve 403 no JWKS.
 
 ## Endpoints
 
@@ -104,8 +106,8 @@ Envia um documento para assinatura.
 | campo | obrigatório | descrição |
 |---|---|---|
 | `tipo` | sim | Nome do tipo documental cadastrado no GPE Docs (ex: "Empenho", "Liquidação") |
-| `ug_codigo` | sim* | Código da UG destinatária (multi-tenant) |
-| `gestora_id` | sim* | *Ou*, sem `ug_codigo`: id da gestora no GPE2. A UG é a importada dela (`ugs.legado_orgao_id`); sem UG ligada → 422 |
+| `ug_codigo` | sim* | Código da UG (ex.: `UG-001`). Não encontrada → 422 |
+| `gestora_id` | sim* | Ou, sem `ug_codigo`: id da gestora no GPE2. A UG é a de `ugs.legado_orgao_id` igual; sem UG ligada → 422 |
 | `numero` | sim | Número externo no sistema de origem (ex: "2026/000123") |
 | `nome` | sim | Nome de exibição |
 | `descricao` | não | Texto livre |
@@ -119,8 +121,10 @@ Envia um documento para assinatura.
 | `signatarios[].nome` | se `externo` | Nome completo do signatário externo |
 | `signatarios[].telefone` | não | Celular do externo (informativo) |
 | `responsavel_cpf` | se todos forem externos | CPF do servidor que envia — vira autor do documento e solicitante (recebe as notificações). Sem ele, o autor é o 1º signatário interno |
-| `callback_url` | não | URL para webhook após todas as assinaturas concluídas |
-| `pasta_codigo` | não | Nome da pasta de arquivamento no GPE Docs |
+| `callback_url` | não | Endereço dos avisos (webhook). Ignorado com token de plataforma |
+| `pasta_codigo` | não | Nome da pasta na UG (sem diferenciar maiúsculas). Sem pasta: raiz da UG |
+| `sequencial` | não | `true`: cada signatário só assina depois dos de ordem menor |
+| `signatarios[].signature_position` | não | `{ page, x, y, w, h }`: onde vai o carimbo |
 
 **Resposta `201`:**
 
@@ -128,7 +132,7 @@ Envia um documento para assinatura.
 {
   "id": 42,
   "numero_externo": "2026/000123",
-  "sistema_origem": "gpe",
+  "sistema_origem": "rh",
   "tipo": "Empenho",
   "ug": "UG-001",
   "pasta": "EMPENHOS",
@@ -141,6 +145,9 @@ Envia um documento para assinatura.
   "criado_em": "2026-05-02T17:30:00-03:00"
 }
 ```
+
+O mesmo `numero` de um documento não cancelado não cria outro: a resposta é `200` com o
+documento existente e `"reenvio": true`. Depois de cancelado, o número pode ser usado de novo.
 
 #### Signatário externo (assinatura por link)
 
@@ -284,7 +291,7 @@ Todo documento assinado tem **dois arquivos**:
 
 | `?arquivo=` | arquivo | uso |
 |---|---|---|
-| *(padrão)* ou `impressao` | **cópia para impressão** — com os quadros/carimbos de quem assinou, tarja e termo; selada pela prefeitura quando há e-CNPJ | mostrar e imprimir (o que esta rota sempre entregou) |
+| *(padrão)* ou `impressao` | **cópia para impressão** — com os quadros/carimbos de quem assinou, tarja e termo; selada pela prefeitura quando há e-CNPJ | mostrar e imprimir |
 | `original` | **original assinado** — o PDF com todas as assinaturas digitais ICP-Brasil, sem desenho | guardar como prova; conferir em validar.iti.gov.br |
 
 As assinaturas digitais ficam só no original: desenhar o quadro no arquivo
@@ -298,56 +305,55 @@ depois de assinado invalidaria as assinaturas anteriores.
 | ninguém assinou ainda | `404` |
 | documento cancelado | `410` |
 
-### Webhook de callback
+### Webhook (avisos de assinatura)
 
-Se `callback_url` for fornecido no `POST /documentos`, o GPE Docs faz `POST` no callback
-em vários eventos do ciclo de vida das assinaturas:
+O GPE Docs faz `POST` no `callback_url` do documento a cada evento:
 
-| evento | quando dispara | payload extra |
+| evento | quando | campos extras |
 |---|---|---|
-| `assinatura.individual` | Cada vez que **um** signatário assina | `tipo_assinatura`, `signatario_id`, `cpf`, `assinado_em`, `todas_assinadas` |
-| `assinatura.recusada` | Signatário **recusou** assinar | `signatario_id`, `cpf`, `motivo`, `recusado_em` |
-| `assinatura.todas_concluidas` | **Todas** as assinaturas concluídas (final) | `concluido_em`, `pdf_assinado_url` |
+| `assinatura.individual` | um signatário assinou | `tipo_assinatura`, `signatario_id`, `cpf`, `assinado_em`, `todas_assinadas`; no externo, `externo: true` e `signatario_nome` |
+| `assinatura.recusada` | um signatário recusou | `cpf`, `motivo`, `recusado_em` (e `signatario_id` ou, no externo, `signatario_nome`) |
+| `assinatura.todas_concluidas` | todos assinaram (uma vez) | `concluido_em` |
 
-O sistema externo pode optar por receber só alguns eventos via campo `eventos_assinatura`
-no admin de Sistemas Integrados (default: todos).
-
-Todos os webhooks têm o **mesmo formato** com identificação do evento no body e header:
-
-**Headers:**
-
-```
-Content-Type: application/json
-X-GpeDocs-Sistema: gpe
-X-GpeDocs-Evento: assinatura.todas_concluidas
-X-GpeDocs-Signature: sha256=a3f8b2c4d5e6...    (HMAC-SHA256 do body)
-```
-
-**Body do webhook:**
+**Corpo** (campos comuns + os extras do evento):
 
 ```json
 {
-  "sistema_origem": "gpe",
+  "evento": "assinatura.todas_concluidas",
+  "sistema_origem": "rh",
   "numero_externo": "2026/000123",
   "documento_id": 42,
-  "status": "assinado",
-  "todas_assinadas": true,
-  "concluido_em": "2026-05-02T18:30:00-03:00",
+  "enviado_em": "2026-05-02T18:30:00-03:00",
+  "visualizacao_url": "https://docs.exemplo.gov.br/documentos/42",
   "pdf_assinado_url": "https://docs.exemplo.gov.br/documentos/42/download",
-  "visualizacao_url": "https://docs.exemplo.gov.br/documentos/42"
+  "pdf_impressao_url": "https://docs.exemplo.gov.br/documentos/42/download?copia=impressao",
+  "pdf_original_url": "https://docs.exemplo.gov.br/documentos/42/download",
+  "concluido_em": "2026-05-02T18:30:00-03:00"
 }
 ```
 
-O sistema externo deve responder com `2xx` em até 10s (com 2 retries de 500ms).
+**Headers:** `Content-Type: application/json`, `X-GpeDocs-Sistema`, `X-GpeDocs-Evento` e a
+autenticação, que depende de quem enviou o documento:
 
-**Validação da assinatura HMAC** (recomendado):
+| Origem | Endereço | Autenticação |
+|---|---|---|
+| Terceiro | `callback_url` do envio | `X-GpeDocs-Signature: sha256=<HMAC-SHA256 do corpo>` com o `WEBHOOK_SECRET` do sistema |
+| GPE2 | `GPE2_URL_TEMPLATE` (com o subdomínio do município) + `/webhooks/gpedocs/receber` | `Authorization: Bearer <jwt>` com `iss=gpedocs`, `aud=gpe2`, `mun` = primeira parte do host chamado e `sha` = SHA-256 do corpo em base64url. Sem HMAC |
+
+- Resposta esperada: `2xx` em até 10 s (mais 2 tentativas, com 500 ms entre elas).
+- O GPE2 recebe todos os eventos. Para terceiros, o cadastro tem o filtro `eventos_assinatura`
+  (vazio = todos; sem tela para editar).
+- Todo envio fica registrado na aba **Webhooks** de Sistemas Integrados, de onde pode ser reenviado.
+- O `WEBHOOK_SECRET` aparece **uma única vez** no cadastro. **Regenerar webhook secret** (na tela)
+  troca só ele, sem mexer no token.
+
+**Conferir o HMAC:**
 
 ```php
 // PHP
 $body = file_get_contents('php://input');
-$assinaturaEsperada = 'sha256=' . hash_hmac('sha256', $body, $WEBHOOK_SECRET);
-$assinaturaRecebida = $_SERVER['HTTP_X_GPEDOCS_SIGNATURE'] ?? '';
-if (! hash_equals($assinaturaEsperada, $assinaturaRecebida)) {
+$esperada = 'sha256=' . hash_hmac('sha256', $body, $WEBHOOK_SECRET);
+if (! hash_equals($esperada, $_SERVER['HTTP_X_GPEDOCS_SIGNATURE'] ?? '')) {
     http_response_code(401);
     exit('Assinatura invalida');
 }
@@ -356,51 +362,35 @@ if (! hash_equals($assinaturaEsperada, $assinaturaRecebida)) {
 ```javascript
 // Node.js
 const crypto = require('crypto');
-const expected = 'sha256=' + crypto
-    .createHmac('sha256', WEBHOOK_SECRET)
-    .update(req.rawBody)
-    .digest('hex');
-if (! crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-gpedocs-signature']))) {
+const esperada = 'sha256=' + crypto.createHmac('sha256', WEBHOOK_SECRET).update(req.rawBody).digest('hex');
+if (! crypto.timingSafeEqual(Buffer.from(esperada), Buffer.from(req.headers['x-gpedocs-signature']))) {
     return res.status(401).send('Assinatura invalida');
 }
 ```
 
-**Documento do GPE2:** o aviso vai para o GPE2 do município (`GPE2_URL_TEMPLATE` com o
-subdomínio do tenant + `/webhooks/gpedocs/receber`), não para o `callback_url` do corpo, e **só
-com o token de plataforma**, nunca com HMAC: `Authorization: Bearer <jwt>` assinado pela chave do
-GPE Docs (`iss=gpedocs`, `aud=gpe2`, `mun` = primeira parte do host chamado, e `sha` = SHA-256 do
-corpo cru em base64url). `X-GpeDocs-Sistema` e `X-GpeDocs-Evento` continuam. Todos os eventos são
-enviados. O documento guarda a origem em `ged_documentos.plataforma_origem` (`php artisan
-tenant:migrate`); os documentos `gpe2` de antes do token de plataforma (sem essa coluna
-preenchida) também passam a receber o aviso com o JWT, no `callback_url` que tinham. O HMAC
-(`X-GpeDocs-Signature`) fica para os sistemas de terceiros.
-
-O `WEBHOOK_SECRET` é exibido **uma única vez** no cadastro/regeneração do sistema —
-guarde com o mesmo cuidado que o API token. Pode ser regenerado independentemente do
-API token (`POST /sistemas-integrados/{id}/regenerar-webhook-secret`).
-
 ## Fluxo de uso
 
-1. **Cadastro inicial** (uma vez): `php artisan ged:sistema-cadastrar gpe "..."` → guarda o token
-2. **Cadastrar tipos documentais** que o sistema vai usar (ex: "Empenho", "Liquidação", "Pagamento") com `sistema_origem='gpe'` no admin
-3. **Para cada documento gerado**:
-   - GPE gera o PDF com assinatura visual (cabeçalho, dados, espaços de assinatura)
-   - GPE chama `POST /api/integracoes/documentos` com PDF em base64 + lista de CPFs
-   - GPE Docs cria documento + solicitação + assinaturas + envia notificações aos signatários
-   - Signatários acessam GPE Docs (`/flow/aguardando-assinatura` ou `/assinaturas`) e assinam digitalmente
-   - Após última assinatura, GPE Docs faz webhook no `callback_url`
-   - GPE atualiza no seu banco que o doc foi assinado
+1. Cadastrar o sistema e guardar o token (terceiros) ou configurar a plataforma (GPE2).
+2. Cadastrar no GPE Docs os tipos documentais usados (ex.: "Empenho", "Liquidação").
+3. Para cada documento: `POST /api/integracoes/documentos` com o PDF em base64 e os CPFs.
+   O GPE Docs cria documento, solicitação e assinaturas e avisa os signatários.
+4. Os signatários assinam no GPE Docs (servidores) ou pelo link (externos).
+5. O GPE Docs manda os avisos (webhook); o sistema de origem atualiza a situação.
 
-## Segurança
+## Outras rotas
 
-- Token é armazenado como **SHA-256 hash** — nunca exibido após cadastro
-- HTTPS obrigatório em produção (validado via APP_URL)
-- Rate limiting recomendado via reverse proxy (nginx) — não implementado na app
-- Cada sistema só pode consultar/atualizar seus próprios documentos (filtra por `sistema_origem`)
+| Rota | O que faz |
+|---|---|
+| `POST /api/integracoes/documentos/{numero_externo}/cancelar` | `motivo` (obrigatório). Cancela documento e solicitações; 409 se já cancelado |
+| `POST /api/integracoes/arquivos` | Arquiva **sem assinatura** (qualquer tipo de arquivo): `tipo`, `ug_codigo` ou `gestora_id`, `numero`, `nome`, `arquivo_base64`, `mime_type`, `extensao?`, `pasta_codigo?`, `descricao?`, `classificacao?`, `metadados?`. Mesmo `numero` = nova versão do mesmo documento (200); novo → 201 |
+| `GET /api/integracoes/arquivos/{id}/conteudo` | Conteúdo da versão atual do arquivo |
+| `POST /api/integracoes/tributario/eventos` | Eventos do sistema tributário (`docs/integracao-tributaria.md`) |
 
-## Limitações conhecidas
+## Segurança e limites
 
-- PDFs apenas (mime fixo `application/pdf`)
-- Tipo documental precisa estar cadastrado **previamente** no admin (não cria automaticamente)
-- UG e Pasta resolvidas por código/nome (case-insensitive) — precisam existir
-- Signatários novos viram `User` com `tipo=externo` e senha aleatória (precisam definir senha pra logar)
+- Cada sistema só vê e altera os documentos que ele mesmo enviou (`sistema_origem`).
+- Use HTTPS em produção. Só `tributario/eventos` tem limite na aplicação (120/min); para o resto,
+  limite no proxy (nginx).
+- `documentos` aceita só PDF. Tipo documental e UG precisam existir antes.
+- Signatário sem `externo: true` e sem usuário no GPE Docs vira usuário `externo` com senha
+  aleatória (precisa definir senha para entrar).

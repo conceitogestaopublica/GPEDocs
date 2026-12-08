@@ -13,22 +13,23 @@ O cadastro é o mesmo da assinatura por link: **uma pessoa, um cadastro, uma sen
 
 ## Acesso
 
-- **Município:** pelo host, como todo o GPE Docs (`ResolveTenant`). Em desenvolvimento,
+- **Município:** pelo endereço chamado (`ResolveTenant`), como todo o GPE Docs. Em desenvolvimento,
   `http://localhost:8090`.
-- **UG:** parâmetro `ug` = `ugs.portal_slug` (Configurações › Unidades Gestoras).
+- **UG:** parâmetro `ug` = `ugs.portal_slug`. Só UG ativa e com `portal_slug`; senão 404
+  `{ "erro": "Unidade gestora não encontrada." }`.
 - **Autenticação:** só o **token de plataforma** do portal (ADR-0033 do portal), em
-  `Authorization: Bearer {jwt}`: JWT `EdDSA` de até 60 s, feito pelo portal com a chave dele.
-  Cabeçalho `{"alg":"EdDSA","typ":"JWT","kid"}`; corpo `{"iss":"portal","aud":"gpedocs","mun","iat","exp"}`.
-  O GPE Docs confere a assinatura com a chave pública do portal (`kid`) lida do JWKS da `jwks_url`
-  da linha `portal` da tabela `plataformas` do landlord (ver `docs/integracao-externa.md`, *Chaves
-  das plataformas*), `aud`, `exp - iat ≤ 60`, até 30 s de folga de relógio e `mun` = subdomínio do
-  município do endereço chamado (`localhost` em desenvolvimento). Só `iss=portal` entra aqui.
-  Qualquer outra coisa — inclusive token de Sistema Integrado — recebe 401
-  `{ "erro": "Token de plataforma inválido." }` (o motivo vai só para o log). O antigo Sistema
-  Integrado `portal-cidadao` (`PORTAL_API_SISTEMA`) não existe mais.
-- Envie `Accept: application/json`. Erros vêm como `{ "erro": "..." }` (regras do cadastro) ou no
-  formato de validação do Laravel (422).
-- **Limite de tentativas:** fica no portal (por documento + município); o portal é a única porta.
+  `Authorization: Bearer {jwt}`. JWT `EdDSA` de até 60 s, assinado com a chave do portal:
+  cabeçalho `{"alg":"EdDSA","typ":"JWT","kid"}`, corpo `{"iss":"portal","aud":"gpedocs","mun","iat","exp"}`.
+  - O GPE Docs busca a chave pública (`kid`) no JWKS da `jwks_url` da linha `portal` da tabela
+    `plataformas` do landlord (produção: `https://admin-portal.gpecloud.com.br/.well-known/jwks.json`).
+    Detalhes em `docs/integracao-externa.md`, *Chaves das plataformas*.
+  - Confere `aud`, `exp - iat ≤ 60`, até 30 s de folga de relógio e `mun` = subdomínio do
+    município do endereço chamado (`localhost` em desenvolvimento). Só `iss=portal` entra.
+  - Qualquer outro token (inclusive de Sistema Integrado) → 401
+    `{ "erro": "Token de plataforma inválido." }`; o motivo vai para o log.
+- Envie `Accept: application/json`. Erros vêm como `{ "erro": "..." }` ou no formato de validação do
+  Laravel (422).
+- **Limite de tentativas:** fica no portal (por documento + município).
 
 ## Carta de Serviços
 
@@ -87,9 +88,8 @@ ativo/publicado.
   - Usuário **suspenso** (`suspenso_em`) não entra, nem o cadastro de cidadão ligado a ele. O
     servidor `somente_portal` entra (o acesso dele é justamente pelo portal).
   - Pelo documento, a senha é conferida contra todas as contas do CPF (a interna e o servidor
-    primeiro): bancos de antes de `documento_unico_usuarios` podem ter o externo duplicado da
-    integração, com senha aleatória. Cidadão ligado ao duplicado é religado à conta cuja senha
-    conferiu.
+    primeiro; pode haver um usuário `externo` criado pela integração, com senha aleatória). O
+    cidadão fica ligado à conta cuja senha conferiu.
 - `cidadao`: `{ id, nome, documento, email, telefone, email_confirmado, servidor, nomes_anteriores, endereco }` — nunca senha nem token. `servidor`: ligado a usuário vindo do RH (só ele abre a Área do Servidor e os serviços da área "servidor"). `nomes_anteriores`: lista (pode ser vazia). `endereco`: `{ cep, logradouro, numero, complemento, bairro, municipio, uf }` ou `null`.
 - `POST cidadaos` também aceita `nomes_anteriores[]` e `endereco{}` (opcionais).
 - **Desenvolvimento:** com `APP_ENV=local` e `PORTAL_API_ECO_CODIGO=true`, as respostas que
@@ -189,12 +189,16 @@ e o andamento do processo volta sozinho para ela (`SincronizarPortalCidadaoServi
 
 ## Entidades (`GET ugs`)
 
-`{ ugs: [{ slug, nome, gestora_id }] }`: as UGs ativas com `portal_slug`, na ordem do cadastro (a primeira
-costuma ser a prefeitura). `gestora_id` é a gestora do gpe2 de que a UG foi importada (`legado_orgao_id`;
-null se ela nasceu aqui): é por ele que o app liga a unidade escolhida à entidade. Para publicar a Câmara no portal do município, dê a ela um `portal_slug` (Configuração ›
-Unidades Gestoras). As listas do Diário Oficial e dos atos (`diario/calendario`, `diario/dia`,
-`diario/busca`, `atos`) são da entidade do parâmetro `ug`; a edição e os PDFs, pelo id, valem para
-qualquer entidade do portal.
+`{ ugs: [{ slug, nome, gestora_id }] }`: as UGs ativas com `portal_slug`, na ordem do cadastro (a
+primeira costuma ser a prefeitura).
+
+- `gestora_id`: a gestora do gpe2 de que a UG foi importada (`legado_orgao_id`, preenchido por
+  `docs:importar-estrutura`); `null` se a UG nasceu no GPE Docs. O app liga a unidade escolhida à
+  entidade por ele.
+- Para publicar uma UG (ex.: a Câmara), dê a ela um `portal_slug` em **Configurações › Unidades
+  Gestoras**.
+- As listas do Diário Oficial e dos atos (`diario/calendario`, `diario/dia`, `diario/busca`, `atos`)
+  são da UG do parâmetro `ug`. A edição e os PDFs, pelo id, valem para qualquer UG do portal.
 
 ## Licenciamento ambiental
 
@@ -213,14 +217,14 @@ A licença emitida tem PDF com QR que abre a verificação pública `GET /ambien
 
 ## Configurar um município
 
-1. `php artisan tenant:migrate --tenant={id}` (campos `area` e `acao_fiscal`).
-2. Dar um `portal_slug` à UG.
-3. Nada por município para a autenticação: basta, uma vez, a `jwks_url` da linha `portal` no
-   painel *Plataformas* do GPE2 (local: `http://172.17.0.1:3001/.well-known/jwks.json`).
+1. `php artisan tenant:migrate --tenant={id}`.
+2. Dar um `portal_slug` a cada UG publicada.
+3. Autenticação: nada por município. Basta, uma vez, a `jwks_url` da linha `portal` na tela
+   *Plataformas* do GPE2 (local: `http://172.17.0.1:3001/.well-known/jwks.json`).
 4. Na Carta de Serviços, indicar a área de cada categoria e a ação fiscal dos serviços de
    autoatendimento.
-5. Migrando de um portal que já tinha a Carta: exportar no portal
+5. Para trazer a Carta de outro portal: exportar no portal
    (`node prisma/scripts/exportar-catalogo.mjs --municipio=X --saida=carta.json`) e importar aqui
    (`docker exec -i app-docs php artisan portal:importar-carta --tenant={id} --ug={portal_slug} < carta.json`).
-   Não sobrescreve o que já existe (use `--sobrescrever` conscientemente). Serviço de solicitação
-   só abre processo depois de ganhar tipo de processo e setor na Carta.
+   Não sobrescreve o que existe (`--sobrescrever` força). Serviço de solicitação só abre processo
+   depois de ganhar tipo de processo e setor na Carta.

@@ -1,219 +1,203 @@
 # Integração do GPE Docs com o gpe2 e o Tributário
 
-Manual de configuração para a equipe de implantação e suporte. Explica, lado a lado, o que se configura no GPE Docs, no gpe2 e no Tributário para que os dois sistemas enviem documentos e PDFs ao GPE Docs.
+Manual de configuração para implantação e suporte. Mostra o que se configura em cada sistema para que o gpe2 e o Tributário enviem PDFs ao GPE Docs.
 
-Este documento não traz tokens nem senhas. O GPE2 não usa nenhum: ele se autentica com a chave da plataforma (ADR-0033 do portal). Só o Tributário ainda usa um token, gerado no GPE Docs e passado por canal seguro.
+Este documento não traz tokens nem senhas.
 
-## 1. Como a integração funciona
+## 1. Como funciona
 
-O GPE Docs é o acervo e o assinador. O gpe2 e o Tributário não guardam a versão oficial dos documentos: eles enviam o PDF ao GPE Docs pela API de integração.
+O GPE Docs é o acervo e o assinador. O gpe2 e o Tributário enviam o PDF ao GPE Docs pela API de integração (`/api/integracoes/*`).
 
-| Sistema | O que envia | Para quê | Volta alguma coisa? |
-| --- | --- | --- | --- |
-| gpe2 | Empenhos, liquidações, pagamentos e relatórios (ex.: balancetes), em PDF | Coletar a assinatura digital dos responsáveis | Sim: o GPE Docs avisa o gpe2 (webhook) quando a assinatura termina ou é recusada |
-| Tributário | Anexos e PDFs dos módulos (certidões, fotos, documentos do contribuinte) | Arquivar no acervo, sem assinatura | Não |
+| Sistema | O que envia | Para quê | Autenticação | Aviso de volta |
+| --- | --- | --- | --- | --- |
+| gpe2 | Empenhos, liquidações, pagamentos e relatórios (ex.: balancetes) | Coletar assinaturas | Token de plataforma | Sim (webhook), quando cada um assina, recusa ou todos terminam |
+| Tributário | Anexos, PDFs e fotos dos módulos | Arquivar, sem assinatura | Token de API (Sistema Integrado) | Não |
 
-A segurança é diferente para cada um:
+- **Token de plataforma (gpe2):** JWT curto assinado com a chave do gpe2. As chaves ficam na tabela `plataformas` do landlord, geridas na tela **Plataformas** do painel landlord do gpe2. Nada é copiado entre telas. Detalhes técnicos: `docs/integracao-externa.md`. Configuração geral: `novo-portal-cidadao/docs/configurar-integracao-entre-plataformas.md`.
+- **Token de API (Tributário):** gerado no GPE Docs e enviado em toda chamada (`Authorization: Bearer <token>`). O código `gpe2` é reservado e não pode ser um Sistema Integrado.
 
-- **gpe2: token de plataforma.** Cada chamada leva um token assinado com a chave do GPE2, válido por 60 segundos. O GPE Docs confere com a chave pública do GPE2, que lê no landlord. O aviso de volta vai assinado do mesmo jeito, com a chave do GPE Docs. Nada é digitado nem copiado entre as telas: as chaves ficam na tela **Plataformas** do painel landlord do GPE2. Configuração e problemas: `novo-portal-cidadao/docs/configurar-integracao-entre-plataformas.md`.
-- **Tributário: token de API** de Sistema Integrado, gerado no GPE Docs e enviado em toda chamada (`Authorization: Bearer <token>`). Sem ele, ou com ele errado, o GPE Docs responde 401. Sistema Integrado é o meio dos sistemas de terceiros; o código `gpe2` é reservado e não entra por ele.
-
-A UG de destino (Prefeitura, Câmara...): o gpe2 manda a **gestora** (`gestora_id`), e o GPE Docs acha a UG ligada a ela (`legado_orgao_id`, preenchido pelo `docs:importar-estrutura`). O Tributário manda o **código da UG**.
+**UG de destino:** o gpe2 manda a gestora (`gestora_id`) e o GPE Docs usa a UG ligada a ela (`ugs.legado_orgao_id`, preenchido por `docs:importar-estrutura`). O Tributário manda o código da UG (`ug_codigo`).
 
 ## 2. Antes de começar
 
-Tenha em mãos:
+1. Endereço do GPE Docs do município (ex.: `https://santoantoniodoamparo.gpedocs.com.br`).
+2. Acesso de administrador ao GPE Docs, ao gpe2 (Configurações) e ao servidor do Tributário (`.env`).
+3. Integração entre plataformas configurada (uma vez para todos os municípios): tela **Plataformas** do landlord, `GED_URL_TEMPLATE` no gpe2 e `GPE2_URL_TEMPLATE` no GPE Docs.
+4. UGs do GPE Docs ligadas às gestoras do gpe2 (`docs:importar-estrutura`).
+5. Para o Tributário, o código da UG em **GPE Config → Estrutura → Unidades Gestoras** (ex.: `UG-002` = Prefeitura).
 
-1. O endereço do GPE Docs do município (ex.: `https://santoantoniodoamparo.gpedocs.com.br`).
-2. Acesso de administrador ao GPE Docs, ao gpe2 (perfil com acesso a Configurações) e ao servidor do Tributário (para editar o `.env`).
-3. A integração entre plataformas já configurada uma vez para todos os municípios (tela **Plataformas** do landlord do GPE2, `GED_URL_TEMPLATE` no GPE2 e `GPE2_URL_TEMPLATE` no GPE Docs).
-4. As UGs do GPE Docs ligadas às gestoras do GPE2 (`docs:importar-estrutura`) e, para o Tributário, o código da UG: **GPE Config → Estrutura → Unidades Gestoras**. Em Santo Antônio do Amparo:
+## 3. No GPE Docs
 
-| Código | Unidade Gestora |
-| --- | --- |
-| UG-001 | Câmara Municipal |
-| UG-002 | Município (Prefeitura) |
-| UG-003 | Casa da Cultura |
+### 3.1 Cadastrar o Tributário
 
-## 3. Lado do GPE Docs
+Só para o Tributário e outros sistemas de terceiros.
 
-### 3.1 Cadastrar o Tributário e gerar o token
+1. **GPE Config → Integrações → Sistemas Integrados → Novo Sistema**.
+2. **Código:** `tributario` (minúsculo, sem acento; não muda depois). **Nome** e **Descrição** livres.
+3. Ao salvar, aparece o **token de API**. Copie na hora: ele só aparece uma vez. **Regenerar** cria outro e invalida o anterior.
+4. Deixe o sistema **Ativo** (inativo recebe 401).
 
-Só para o Tributário (e outros sistemas de terceiros). O gpe2 não tem cadastro aqui.
-
-1. Entre no GPE Docs como administrador.
-2. Abra **GPE Config → Integrações → Sistemas Integrados**.
-3. Se o sistema ainda não estiver na lista, clique em **Novo Sistema** e preencha:
-   - **Código**: `tributario` (sem acento, minúsculo). Não pode ser alterado depois. `gpe2` é recusado.
-   - **Nome**: ex.: "Tributário — Gestão da Receita".
-   - **Descrição**: o que o sistema envia e um contato técnico.
-4. Ao salvar, o GPE Docs mostra o **token de API**. Copie na hora: ele **só aparece uma vez**. Se perder, use **Regenerar** (o valor antigo deixa de valer imediatamente; atualize o Tributário em seguida).
-5. Confira que o sistema está **Ativo**. Sistema inativo recebe 401 em todas as chamadas.
-
-Um cadastro antigo com o código `gpe2` não serve mais para nada: pode ser excluído.
+Pelo terminal: `php artisan ged:sistema-cadastrar tributario "Tributário"`.
 
 ### 3.2 Tipos documentais
 
-Todo documento chega com o nome de um **tipo documental**, e ele precisa existir e estar ativo no GPE Docs. Caso contrário o GPE Docs recusa o envio com 422 ("Tipo documental não cadastrado").
+Todo envio traz o nome de um tipo documental, que precisa existir e estar ativo (senão, 422 `Tipo documental não cadastrado`).
 
-1. Abra **GPE Docs → Administração → Tipos Documentais**.
-2. Cadastre os tipos que cada sistema vai usar, com o nome **exatamente igual** ao configurado do outro lado:
-   - gpe2: um tipo por lançamento configurado (ex.: "Empenho", "Liquidação", "Pagamento") e um por relatório (ex.: "Balancete da Despesa").
-   - Tributário: o tipo informado em `GED_TIPO_DOCUMENTAL` (sugestão: "Anexo Tributário").
+Em **GPE Docs → Administração → Tipos Documentais**, cadastre com o nome **idêntico** ao do outro sistema:
+
+- gpe2: um por lançamento (ex.: "Empenho", "Liquidação", "Pagamento") e um por relatório (ex.: "Balancete da Despesa").
+- Tributário: o `tipoDocumental` do `GED_TENANTS` (padrão "Anexo Tributário").
 
 ### 3.3 Pastas (opcional)
 
-O gpe2 pode indicar a pasta de destino. O campo se chama "código da pasta" no gpe2, mas o GPE Docs procura a pasta pelo **nome**, na UG do envio, sem diferenciar maiúsculas de minúsculas. Se usar, crie as pastas em **GPE Docs → Documentos → Repositório** e informe no gpe2 o nome exato de cada uma. Se a pasta não existir, ou o campo ficar vazio, o documento fica na raiz do acervo da UG.
+O gpe2 pode indicar a pasta. O GPE Docs procura pelo **nome** da pasta na UG do envio, sem diferenciar maiúsculas. Sem pasta, ou pasta inexistente, o documento fica na raiz da UG. Crie as pastas em **GPE Docs → Documentos → Repositório**.
 
-### 3.4 Acompanhar os avisos enviados
+### 3.4 Avisos enviados
 
-Na mesma tela de Sistemas Integrados, a aba **Webhooks** lista cada aviso que o GPE Docs mandou, inclusive os do gpe2: endereço, conteúdo, resposta do outro sistema e erros. É o primeiro lugar a olhar quando o gpe2 diz que não recebeu a conclusão de uma assinatura.
+Na tela Sistemas Integrados, a aba **Webhooks** lista cada aviso enviado (inclusive os do gpe2): endereço, conteúdo, resposta e erro. Dá para reenviar dali.
 
-## 4. Lado do gpe2
+## 4. No gpe2
 
-Tudo é feito pela tela, por gestora. Entre no gpe2 já na gestora que será configurada (ex.: Município).
+Tudo pela tela, por gestora. Entre no gpe2 na gestora que será configurada.
 
 ### 4.1 Configuração geral
 
-Abra **Configuração → Integrações → GPE Docs (Assinatura Digital)**, aba **Configuração Geral**:
+**Configurações → Integrações → GPE Docs**, aba **Configuração Geral**:
 
-| Campo | O que colocar |
+| Campo | Valor |
 | --- | --- |
 | Integração ativa | Ligado |
-| Tipo documental padrão | Opcional |
-| Responsável (CPF) | Opcional |
+| Tipo documental padrão no GED | Opcional |
+| CPF do responsável pelos envios | Opcional |
 
-Não há endereço, UG, token nem segredo: o endereço sai de `GED_URL_TEMPLATE` e a UG, da gestora. Salve e clique em **Testar ligação**.
-
-Repita para cada gestora que vai enviar documentos (Câmara, autarquias...).
+Não há endereço, UG nem token: o endereço vem de `GED_URL_TEMPLATE` e a UG, da gestora. Salve e clique em **Testar ligação**. Repita para cada gestora que envia documentos.
 
 ### 4.2 Tipos documentais (lançamentos)
 
-Aba **Tipos Documentais → Novo**, um registro por tipo de lançamento:
+Aba **Tipos Documentais → Novo**, um por tipo de lançamento:
 
-| Campo | O que colocar |
+| Campo | Valor |
 | --- | --- |
 | Tipo de lançamento | Empenho, Reforço, Anulação, Liquidação, Pagamento... |
-| Nome no GPE Docs | Nome do tipo documental cadastrado no GPE Docs (item 3.2) |
-| Pasta (opcional) | Nome da pasta no GPE Docs (item 3.3) |
-| Ordem de assinatura | **Livre** (qualquer ordem) ou **Sequencial** (na ordem dos responsáveis) |
-| Responsáveis | Quem assina: Ordenador de Despesas, Contador, Liquidante, Pagador, Controlador Interno, Tesoureiro, Responsável. Use as setas para definir a ordem |
+| Nome no GPE Docs | Tipo documental do GPE Docs (3.2) |
+| Pasta (opcional) | Nome da pasta no GPE Docs (3.3) |
+| Ordem de assinatura | **Livre** ou **Sequencial** |
+| Responsáveis | Quem assina (Ordenador de Despesas, Contador, Liquidante, Pagador, Controlador Interno, Tesoureiro, Responsável), na ordem das setas |
 
 ### 4.3 Relatórios
 
-Aba **Relatórios → Novo**, para relatórios que precisam de assinatura (ex.: balancetes):
+Aba **Relatórios → Novo**, para relatórios que precisam de assinatura:
 
-| Campo | O que colocar |
+| Campo | Valor |
 | --- | --- |
 | Relatório | Relatório do gpe2 |
-| Slug | Identificador curto, só letras, números e `_` (ex.: `bal_despesa`) |
-| Nome no GPE Docs | Tipo documental no GPE Docs |
-| Pasta (template) | Opcional, aceita variáveis. Ex.: `Balancete/{ano}` |
+| Slug | Letras, números e `_` (ex.: `bal_despesa`) |
+| Nome no GPE Docs | Tipo documental |
+| Pasta (template) | Opcional. Ex.: `Balancete/{ano}` |
 | Nome do documento (template) | Ex.: `{slug}_{mes:02}_{ano}` |
-| Número externo (template) | Identificador único do documento. Ex.: `{slug}_{mes:02}_{ano}` |
+| Número externo (template) | Único por documento. Ex.: `{slug}_{mes:02}_{ano}` |
 | Ordem de assinatura | Livre ou Sequencial |
 
-### 4.4 Como o usuário envia
+### 4.4 Envio pelo usuário
 
-Configurado, o envio é feito na própria rotina. Em **Contabilidade → Empenhos**, por exemplo, a coluna **Assinatura** tem o botão **Opções GPE Docs**, com a ação **Enviar**; enquanto ninguém assinou, ele também permite **Enviar nova versão**. A mesma coluna mostra a situação e, depois de enviado, leva ao documento no GPE Docs. Quando todos assinam, o GPE Docs avisa o gpe2 e a situação muda sozinha.
+Na própria rotina. Ex.: em **Contabilidade → Empenhos**, coluna **Assinatura**, botão **Opções GPE Docs → Enviar** (e **Enviar nova versão** enquanto ninguém assinou). A coluna mostra a situação e leva ao documento no GPE Docs. A situação muda sozinha quando o GPE Docs avisa.
 
-## 5. Lado do Tributário
+## 5. No Tributário
 
-A configuração fica no arquivo `.env` do backend (`gpd-web-tribut-rio`). Não há tela.
+Configuração no `.env` do backend (`gpd-web-tribut-rio`), um GPE Docs por município. Município fora da lista grava em disco.
 
 ```
 ARQUIVO_STORAGE_DESTINO=ged
-GED_BASE_URL=https://santoantoniodoamparo.gpedocs.com.br
-GED_API_TOKEN=<token de API do sistema tributario no GPE Docs>
-GED_TIPO_DOCUMENTAL=Anexo Tributário
-GED_UG_CODIGO=UG-002
+GED_TENANTS='{"santoantoniodoamparo":{"baseUrl":"https://santoantoniodoamparo.gpedocs.com.br","token":"<token de API>","ugCodigo":"UG-002","tipoDocumental":"Anexo Tributário"}}'
 ```
 
-| Variável | O que faz |
+| Item | O que é |
 | --- | --- |
-| `ARQUIVO_STORAGE_DESTINO` | `ged` manda os arquivos ao GPE Docs. Qualquer outro valor (ou vazio) guarda em disco local, sem integração |
-| `GED_BASE_URL` | Endereço do GPE Docs, sem barra no fim |
-| `GED_API_TOKEN` | Token de API do sistema `tributario` |
-| `GED_TIPO_DOCUMENTAL` | Tipo documental de todos os arquivos enviados; precisa existir no GPE Docs (item 3.2) |
-| `GED_UG_CODIGO` | Código da UG usado quando não há município no contexto (ver a pendência 9.1) |
+| `ARQUIVO_STORAGE_DESTINO` | `ged` liga o envio. Outro valor: tudo em disco |
+| `GED_TENANTS` | JSON por subdomínio do município. Sem ele, nada vai ao GPE Docs |
+| `baseUrl` | Endereço do GPE Docs, sem barra no fim |
+| `token` | Token de API do sistema `tributario` (3.1) |
+| `ugCodigo` | Código da UG no GPE Docs. **Informe sempre:** sem ele vai o subdomínio, e o GPE Docs responde 422 `UG não encontrada` |
+| `tipoDocumental` | Opcional; padrão `GED_TIPO_DOCUMENTAL` ("Anexo Tributário") |
 
-Depois de editar, **reinicie o backend** e confira o log da subida: deve aparecer `Arquivos no GED (<endereço>)`. Se `ARQUIVO_STORAGE_DESTINO=ged` estiver ligado sem URL ou sem token, o backend **não para**: grava os arquivos em disco e registra um aviso no log. Nesse caso, nada chega ao GPE Docs até a configuração ser completada.
+O JSON vai entre aspas simples (um `#` ou `$` no token quebra o valor). Reinicie o backend; o log da subida mostra `Arquivos no GED para: <municípios>`.
 
-O Tributário não usa webhook: ele só arquiva, sem assinatura. Para abrir um arquivo, ele mesmo busca o conteúdo no GPE Docs.
+O Tributário não recebe webhook. Para abrir um arquivo, ele busca o conteúdo no GPE Docs.
 
-## 6. Endereços: produção e ambiente local
+Outra integração, no sentido contrário (o GPE Docs consulta imóvel, guia e alvará no Tributário): `docs/integracao-tributaria.md`.
 
-Em produção, cada sistema usa o endereço público do outro. No ambiente local em Docker é diferente: dentro de um container, `localhost` é o próprio container, não a máquina.
+## 6. Endereços
 
-| Quem chama | Produção | Local (Docker) |
-| --- | --- | --- |
-| gpe2 → GPE Docs (`GED_URL_TEMPLATE` no gpe2) | `https://{municipio}.gpedocs.com.br` | `http://host.docker.internal:8090` |
-| Tributário → GPE Docs (`GED_BASE_URL`) | `https://<municipio>.gpedocs.com.br` | `http://localhost:8090` se o backend roda direto na máquina; `http://host.docker.internal:8090` se roda em container |
-| GPE Docs → gpe2 (aviso de assinatura; `GPE2_URL_TEMPLATE` no GPE Docs) | `https://{municipio}.maatgpecloud.com.br` | endereço do gpe2 que funcione dentro do Docker (ex.: `http://host.docker.internal:8080`) |
+Em produção, cada sistema usa o endereço público do outro. Em Docker local, `localhost` é o próprio container: use o IP da máquina vista do container (`172.17.0.1`). Não use `host.docker.internal` entre gpe2 e GPE Docs: o município do token sai do endereço chamado, e com IP ou `localhost` ele vale `localhost`.
 
-Em produção com HTTPS, mantenha a verificação de certificado ligada no gpe2 (`GPEDOCS_VERIFY_SSL=true`, que é o padrão).
+| Quem chama | Variável | Produção | Local |
+| --- | --- | --- | --- |
+| gpe2 → GPE Docs | `GED_URL_TEMPLATE` (gpe2) | `https://{municipio}.gpedocs.com.br` | `http://172.17.0.1:8090` |
+| GPE Docs → gpe2 (aviso) | `GPE2_URL_TEMPLATE` (GPE Docs) | `https://{municipio}.maatgpecloud.com.br` | `http://172.17.0.1:8080` |
+| Tributário → GPE Docs | `baseUrl` em `GED_TENANTS` | `https://<municipio>.gpedocs.com.br` | `http://localhost:8090` (backend na máquina) ou `http://172.17.0.1:8090` (em container) |
 
-## 7. Testar a conexão
+O aviso vai para `GPE2_URL_TEMPLATE` + `/webhooks/gpedocs/receber`. Em produção, mantenha `GPEDOCS_VERIFY_SSL=true` no gpe2 (padrão).
 
-**gpe2:** use **Testar ligação** na tela do gpe2 (seção 4.1) e o botão **Testar** da tela Plataformas do landlord.
+**nginx de produção:** o `/.well-known/jwks.json` do GPE Docs precisa da regra de `docker/nginx/producao-jwks.conf.exemplo` em cada bloco `server`. Sem ela, a regra que nega arquivos com ponto devolve 403 e o portal não confere as chamadas do GPE Docs.
 
-**Tributário:** teste o token direto na API. A consulta abaixo procura um documento que não existe, de propósito. A resposta diz se o token está certo:
+## 7. Testar
+
+**gpe2:** **Testar ligação** na tela do gpe2 (4.1) e **Testar** na tela Plataformas do landlord.
+
+**Tributário:**
+
+```
+docker exec <api> node dist/src/shared/infrastructure/storage/testar-storage.cli.js <subdominio>             # mostra a configuração lida
+docker exec <api> node dist/src/shared/infrastructure/storage/testar-storage.cli.js <subdominio> --executar # grava um arquivo e cancela
+```
+
+Ou teste só o token:
 
 ```
 curl -H "Authorization: Bearer <token>" -H "Accept: application/json" \
-  https://<endereco-do-gpe-docs>/api/integracoes/documentos/teste-conexao
+  https://<gpe-docs>/api/integracoes/documentos/teste-conexao
 ```
 
 | Resposta | Significado |
 | --- | --- |
-| 404 `Documento não encontrado para este sistema.` | Conexão e token **corretos** |
-| 401 `Token inválido, expirado ou sistema inativo.` | Token errado, regenerado ou sistema inativo no GPE Docs |
-| Erro de conexão ou tempo esgotado | Endereço errado, firewall ou GPE Docs fora do ar |
+| 404 `Documento não encontrado para este sistema.` | Token certo |
+| 401 `Token inválido, expirado ou sistema inativo.` | Token errado, regenerado ou sistema inativo |
+| Erro de conexão | Endereço errado, firewall ou GPE Docs fora do ar |
 
-Depois, o teste completo:
+Teste completo:
 
-1. **gpe2**: envie um empenho de teste. Confira no GPE Docs (**Assinaturas** e **Repositório**) que ele chegou, assine e veja a situação mudar no gpe2. Se não mudar, olhe a aba **Webhooks** (item 3.4).
-2. **Tributário**: anexe um arquivo em qualquer módulo. Confira no **Repositório** do GPE Docs, na UG configurada, um documento do tipo "Anexo Tributário".
+1. **gpe2:** envie um empenho, confira em **Assinaturas** e **Repositório**, assine e veja a situação mudar no gpe2.
+2. **Tributário:** anexe um arquivo e confira no **Repositório**, na UG configurada.
 
 ## 8. Problemas comuns
 
 | Sintoma | Causa provável | O que fazer |
 | --- | --- | --- |
-| 401 em todas as chamadas do gpe2 | Chave da plataforma trocada ou ilegível, relógio do servidor errado | Tela Plataformas do landlord: **Testar**; ver "Se der errado" no guia da integração entre plataformas |
-| 401 em todas as chamadas do Tributário | Token errado, regenerado ou sistema inativo | Confira o sistema em Sistemas Integrados; regenere e atualize o Tributário |
-| 422 `Nenhuma UG ligada à gestora ...` | A UG do GPE Docs não está ligada à gestora do gpe2 | Rode o `docs:importar-estrutura` do município no GPE Docs |
-| 422 `UG não encontrada: ...` | Código da UG diferente do cadastrado no GPE Docs | Use o código exato da tela de Unidades Gestoras (ex.: `UG-002`). No Tributário, ver pendência 9.1 |
-| 422 `Tipo documental não cadastrado: ...` | Nome do tipo diferente, ou tipo inativo | Cadastre no GPE Docs com o nome idêntico (acentos e maiúsculas contam) |
-| Documento assinado, mas o gpe2 continua "aguardando" | O aviso não chegou ao gpe2 | Aba Webhooks no GPE Docs: veja o erro. Confira `GPE2_URL_TEMPLATE` no GPE Docs e reenvie o aviso |
-| Aviso chega, mas o gpe2 rejeita (401) | O gpe2 não conseguiu conferir a chave do GPE Docs | Tela Plataformas do landlord: **Testar** o GPE Docs |
-| Erro de certificado (SSL) | Certificado inválido ou vencido no GPE Docs | Corrija o certificado. Não desligue a verificação em produção |
-| Tributário não envia nada e não dá erro | `ARQUIVO_STORAGE_DESTINO` diferente de `ged`, ou falta `GED_BASE_URL`/`GED_API_TOKEN` (os arquivos vão para o disco) | Veja o log da subida do backend, ajuste o `.env` e reinicie |
+| 401 em toda chamada do gpe2 | Chave da plataforma trocada ou ilegível; relógio do servidor errado | **Testar** na tela Plataformas; ver o guia da integração entre plataformas |
+| 401 em toda chamada do Tributário | Token errado, regenerado ou sistema inativo | Confira em Sistemas Integrados; regenere e atualize `GED_TENANTS` |
+| 422 `Nenhuma UG ligada à gestora ...` | UG do GPE Docs sem a gestora do gpe2 | Rode `docs:importar-estrutura` do município |
+| 422 `UG não encontrada: ...` | Código da UG diferente do cadastrado | Use o código exato (ex.: `UG-002`) em `ugCodigo` |
+| 422 `Tipo documental não cadastrado: ...` | Nome diferente ou tipo inativo | Cadastre com o nome idêntico (acentos e maiúsculas contam) |
+| Assinado no GPE Docs, gpe2 "aguardando" | Aviso não chegou | Aba Webhooks: veja o erro, confira `GPE2_URL_TEMPLATE` e reenvie |
+| gpe2 recusa o aviso (401) | gpe2 não conferiu a chave do GPE Docs | **Testar** o GPE Docs na tela Plataformas |
+| `/.well-known/jwks.json` dá 403 | Falta a regra no nginx | Aplique `docker/nginx/producao-jwks.conf.exemplo` |
+| Erro de certificado (SSL) | Certificado inválido ou vencido no GPE Docs | Corrija o certificado; não desligue a verificação |
+| Tributário não envia e não dá erro | `ARQUIVO_STORAGE_DESTINO` ≠ `ged` ou município fora de `GED_TENANTS` | Veja o log da subida, ajuste o `.env` e reinicie |
 
-## 9. Pendências conhecidas
+## 9. API (resumo)
 
-### 9.1 Tributário envia o subdomínio no lugar do código da UG
-
-O Tributário manda como UG o **subdomínio do município** (ex.: `santoantoniodoamparo`), e só usa `GED_UG_CODIGO` quando não há município no contexto. O GPE Docs procura a UG pelo código exato (ex.: `UG-002`) e recusa o arquivo com 422 `UG não encontrada: santoantoniodoamparo`. Isso foi testado na API do GPE Docs.
-
-Até corrigir, o arquivamento do Tributário no GPE Docs **não funciona** no caminho normal (com município). Há dois caminhos de correção, a decidir:
-
-- **No Tributário** (recomendado): usar `GED_UG_CODIGO` quando definido e só cair no subdomínio quando ele estiver vazio.
-- **No GPE Docs**: aceitar também o subdomínio do município como apelido da UG principal.
-
-
-## 10. Referência rápida da API
-
-Todas as rotas exigem `Authorization: Bearer <token>` (token de plataforma do gpe2 ou token de API do Tributário) e respondem em JSON.
+Todas exigem `Authorization: Bearer <token>` (token de plataforma do gpe2 ou token de API) e respondem em JSON. Contrato completo: `docs/integracao-externa.md`.
 
 | Método e rota | Uso |
 | --- | --- |
-| `POST /api/integracoes/documentos` | Enviar documento para assinatura (gpe2) |
-| `GET /api/integracoes/documentos/{numero}` | Consultar situação e assinaturas |
-| `GET /api/integracoes/documentos/{numero}/pdf-assinado` | Baixar a cópia para impressão (padrão) ou, com `?arquivo=original`, o original assinado |
-| `POST /api/integracoes/documentos/{numero}/versao` | Substituir o PDF antes de alguém assinar |
-| `POST /api/integracoes/documentos/{numero}/cancelar` | Cancelar o documento |
+| `POST /api/integracoes/documentos` | Enviar para assinatura |
+| `GET /api/integracoes/documentos/{numero}` | Situação e assinaturas |
+| `GET /api/integracoes/documentos/{numero}/pdf-assinado` | Cópia para impressão (padrão) ou `?arquivo=original` |
+| `POST /api/integracoes/documentos/{numero}/versao` | Trocar o PDF antes da primeira assinatura |
+| `POST /api/integracoes/documentos/{numero}/cancelar` | Cancelar |
 | `POST /api/integracoes/documentos/{numero}/reenviar-webhook` | Reenviar o aviso de conclusão |
+| `POST /api/integracoes/pacotes/{codigo}/notificar` | E-mail único do pacote aos externos |
 | `POST /api/integracoes/arquivos` | Arquivar sem assinatura (Tributário) |
 | `GET /api/integracoes/arquivos/{id}/conteudo` | Baixar um arquivo arquivado |
 
-O `{numero}` é o número externo que o próprio sistema definiu no envio.
+`{numero}` é o número externo definido pelo próprio sistema no envio.

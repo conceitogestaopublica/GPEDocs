@@ -1,0 +1,20 @@
+# Regra obrigatória no nginx de produção do GPE Docs (integração entre plataformas, ADR-0033 do portal).
+#
+# O GPE Docs publica a chave pública dele em /.well-known/jwks.json; o portal lê esse endereço para
+# conferir as chamadas do Docs. A configuração de produção nega os arquivos que começam com ponto
+# (`location ~ /\. { deny all; }`, que protege .env e .git), e essa regra também pegava o
+# /.well-known: o resultado era 403.
+#
+# Uma location EXATA (=) vence qualquer location com regex, então só este endereço é liberado e o
+# bloqueio dos outros arquivos com ponto continua valendo.
+#
+# Onde pôr: em CADA bloco `server` do GPE Docs (os que têm `root /var/www/gpedocs/public;`), antes do
+# `location ~ /\.`. No servidor atual, o arquivo é /home/admin/docker-new/nginx/gpedocs.conf (montado
+# em /etc/nginx/conf.d do container nginx-gpe; editar no host, para valer depois de recriar o container).
+#
+# Depois: docker exec nginx-gpe nginx -t && docker exec nginx-gpe nginx -s reload
+# Conferir: curl -s https://admin.gpedocs.com.br/.well-known/jwks.json  →  {"keys":[...]}
+
+    location = /.well-known/jwks.json {
+        try_files $uri /index.php?$query_string;
+    }

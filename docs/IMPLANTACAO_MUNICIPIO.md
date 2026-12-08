@@ -62,6 +62,8 @@ docker exec docs-app php artisan landlord:migrate
    ```bash
    docker exec -it docs-app php artisan docs:importar-estrutura
    ```
+   É ele que liga cada UG à gestora do gpe2 (`legado_orgao_id`): sem isso, o gpe2 não envia documentos
+   (422 `Nenhuma UG ligada à gestora`) e o portal não liga a unidade à entidade. Ver `docs/INTEGRACAO_SISTEMAS.md`.
 
 Acesse `http://localhost:8090`.
 
