@@ -189,15 +189,15 @@ e o andamento do processo volta sozinho para ela (`SincronizarPortalCidadaoServi
 
 ## Entidades (`GET ugs`)
 
-`{ ugs: [{ slug, nome, gestora_id, categoria }] }`: as UGs ativas com `portal_slug`, na ordem do cadastro (a
+`{ ugs: [{ slug, nome, gestora_id, tipo }] }`: as UGs ativas com `portal_slug`, na ordem do cadastro (a
 primeira costuma ser a prefeitura).
 
 - `gestora_id`: a gestora do gpe2 de que a UG foi importada (`legado_orgao_id`, preenchido por
   `docs:importar-estrutura`); `null` se a UG nasceu no GPE Docs. O app liga a unidade escolhida à
   entidade por ele.
-- `categoria`: a do tipo da UG (tabela `ug_tipos`: `prefeitura`, `camara`, `autarquia`, `fundacao`,
-  `rpps`, `mista`), a mesma do GPE2 (`gestora_tipo.categoria`). Vem do `docs:importar-estrutura` ou do
-  campo **Tipo** da UG; o padrão é a Prefeitura. O portal usa para o título ("Câmara Municipal").
+- `tipo`: o nome do tipo da UG (tabela `ug_tipos`: "Prefeitura Municipal", "Câmara Municipal",
+  "Autarquia"…). É o título da unidade no cabeçalho do portal. Vem do `docs:importar-estrutura` (pela
+  categoria do tipo da gestora no GPE2) ou do campo **Tipo** da UG; o padrão é a Prefeitura.
 - Para publicar uma UG (ex.: a Câmara), dê a ela um `portal_slug` em **Configurações › Unidades
   Gestoras**.
 - As listas do Diário Oficial e dos atos (`diario/calendario`, `diario/dia`, `diario/busca`, `atos`)
