@@ -21,7 +21,7 @@ final class IdentidadeVisual
     private const TONS = [50 => ['white', 8], 100 => ['white', 16], 200 => ['white', 30], 300 => ['white', 50], 400 => ['white', 75],
         500 => [null, 100], 600 => ['black', 85], 700 => ['black', 70], 800 => ['black', 55], 900 => ['black', 42], 950 => ['black', 30]];
 
-    /** @return array{cor: ?string, brasao_ug_id: ?int, fundo: bool, atualizado_em: ?string} */
+    /** @return array{cor: ?string, brasao_path: ?string, brasao_ug_id: ?int, fundo: bool, atualizado_em: ?string} */
     public static function atual(): array
     {
         $chave = 'identidade_visual:' . (app(\App\Tenant\TenantContext::class)->id() ?? 'x');
@@ -29,7 +29,7 @@ final class IdentidadeVisual
         return Cache::remember($chave, 600, function () {
             $r = Schema::hasTable('ged_identidade_visual') ? DB::table('ged_identidade_visual')->first() : null;
 
-            return ['cor' => $r?->cor_primaria, 'brasao_ug_id' => $r?->brasao_ug_id ? (int) $r->brasao_ug_id : null,
+            return ['cor' => $r?->cor_primaria, 'brasao_path' => $r?->brasao_path ?? null, 'brasao_ug_id' => $r?->brasao_ug_id ? (int) $r->brasao_ug_id : null,
                 'fundo' => (bool) $r?->fundo_login_path, 'atualizado_em' => $r?->updated_at];
         });
     }
@@ -66,7 +66,7 @@ final class IdentidadeVisual
     {
         try {
             $a = self::atual();
-            $temBrasao = \App\Models\Ug::withoutGlobalScopes()->whereNotNull('brasao_path')->when($a['brasao_ug_id'], fn ($q, $id) => $q->whereKey($id))->exists();
+            $temBrasao = self::brasaoPath() !== null;
             $v = substr(md5((string) $a['atualizado_em']), 0, 8);
 
             return ['cor' => $a['cor'] ?? self::PADRAO, 'brasao_url' => $temBrasao ? route('identidade.brasao') . "?v={$v}" : null,
@@ -74,6 +74,23 @@ final class IdentidadeVisual
         } catch (\Throwable) {
             return ['cor' => self::PADRAO, 'brasao_url' => null, 'fundo_url' => null];
         }
+    }
+
+    /**
+     * Arquivo do brasão (disco `documentos`): o do município, enviado na identidade visual; sem
+     * ele, o da UG escolhida ou o da primeira UG com brasão. $soDaUg pula o do município e $ug
+     * escolhe outra UG (prévias da configuração).
+     */
+    public static function brasaoPath(?int $ug = null, bool $soDaUg = false): ?string
+    {
+        $a = self::atual();
+        if (! $soDaUg && ! $ug && ($a['brasao_path'] ?? null)) {   // ?? : cache de antes da coluna
+            return $a['brasao_path'];
+        }
+
+        return \App\Models\Ug::withoutGlobalScopes()->whereNotNull('brasao_path')
+            ->when($ug ?: $a['brasao_ug_id'], fn ($q, $id) => $q->whereKey($id))
+            ->orderBy('codigo')->value('brasao_path');
     }
 
     /** Cor válida digitada no cadastro (#rrggbb). */

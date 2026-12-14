@@ -1,6 +1,6 @@
 /**
  * Configurações › Identidade visual (TR 4.22.1): cor predominante do sistema e do portal,
- * brasão mostrado na tela de acesso e imagem de fundo dessa tela. A cor é aplicada na
+ * brasão do município (sem ele, o de uma UG) e imagem de fundo da tela de acesso. A cor é aplicada na
  * prévia enquanto se escolhe; salvar vale para todos.
  */
 import { useEffect, useState } from 'react';
@@ -23,8 +23,9 @@ function aplicarPrevia(cor) {
 }
 
 export default function IdentidadeVisual({ identidade, ugs = [], padrao }) {
-    const form = useForm({ cor: identidade.cor, brasao_ug_id: identidade.brasao_ug_id || '', fundo: null, remover_fundo: false });
+    const form = useForm({ cor: identidade.cor, brasao: null, remover_brasao: false, brasao_ug_id: identidade.brasao_ug_id || '', fundo: null, remover_fundo: false });
     const [fundoPrevia, setFundoPrevia] = useState(identidade.fundo_url);
+    const [brasaoPrevia, setBrasaoPrevia] = useState(identidade.brasao_url);
 
     useEffect(() => {
         if (/^#[0-9a-f]{6}$/i.test(form.data.cor)) aplicarPrevia(form.data.cor);
@@ -36,11 +37,17 @@ export default function IdentidadeVisual({ identidade, ugs = [], padrao }) {
         form.setData((d) => ({ ...d, fundo: arquivo, remover_fundo: false }));
         setFundoPrevia(arquivo ? URL.createObjectURL(arquivo) : identidade.fundo_url);
     };
+    const escolherBrasao = (arquivo) => {
+        form.setData((d) => ({ ...d, brasao: arquivo, remover_brasao: false }));
+        setBrasaoPrevia(arquivo ? URL.createObjectURL(arquivo) : identidade.brasao_url);
+    };
     const salvar = (e) => {
         e.preventDefault();
-        form.post('/configuracoes/identidade-visual', { forceFormData: true, preserveScroll: true, onSuccess: () => form.setData('fundo', null) });
+        form.post('/configuracoes/identidade-visual', { forceFormData: true, preserveScroll: true, onSuccess: () => form.setData((d) => ({ ...d, fundo: null, brasao: null })) });
     };
     const ugBrasao = ugs.find((u) => String(u.id) === String(form.data.brasao_ug_id));
+    // Sem brasão do município, a tela de acesso e o portal usam o de uma UG
+    const brasaoDaUg = ugBrasao?.tem_brasao || (! form.data.brasao_ug_id && ugs.some((u) => u.tem_brasao));
 
     return (
         <AdminLayout>
@@ -64,12 +71,36 @@ export default function IdentidadeVisual({ identidade, ugs = [], padrao }) {
                         <p className="mt-3 text-[11px] text-gray-500">Botões, menu lateral, links e destaques passam a usar esta cor. Prefira cores escuras o bastante para texto branco por cima.</p>
                     </Card>
 
-                    <Card title="Brasão na tela de acesso">
-                        <select value={form.data.brasao_ug_id} onChange={(e) => form.setData('brasao_ug_id', e.target.value)} className="ds-input">
-                            <option value="">Automático (primeira UG com brasão)</option>
-                            {ugs.map((u) => <option key={u.id} value={u.id} disabled={! u.tem_brasao}>{u.nome}{u.tem_brasao ? '' : ' — sem brasão'}</option>)}
-                        </select>
-                        <p className="mt-2 text-[11px] text-gray-500">O brasão é enviado no cadastro da UG (Configurações › Unidades Gestoras).{ugBrasao && ! ugBrasao.tem_brasao ? ' Esta UG ainda não tem brasão.' : ''}</p>
+                    <Card title="Brasão do município">
+                        <div className="flex items-start gap-4">
+                            <div className="w-20 h-20 shrink-0 rounded-lg border border-gray-200 bg-white flex items-center justify-center overflow-hidden">
+                                {brasaoPrevia
+                                    ? <img src={brasaoPrevia} alt="Brasão do município" className="max-w-full max-h-full object-contain p-1" />
+                                    : <i className="fas fa-shield-alt text-2xl text-gray-300" aria-hidden="true" />}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <label htmlFor="identidade-brasao" className="sr-only">Enviar o brasão do município</label>
+                                <input id="identidade-brasao" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => escolherBrasao(e.target.files?.[0] || null)} className="block text-sm" />
+                                {form.errors.brasao && <p className="mt-1 text-xs text-red-600">{form.errors.brasao}</p>}
+                                {identidade.brasao_url && ! form.data.brasao && (
+                                    <label className="mt-2 flex items-center gap-2 text-xs text-gray-600">
+                                        <input type="checkbox" checked={form.data.remover_brasao} onChange={(e) => { form.setData('remover_brasao', e.target.checked); setBrasaoPrevia(e.target.checked ? null : identidade.brasao_url); }} />
+                                        Remover o brasão atual
+                                    </label>
+                                )}
+                                <p className="mt-2 text-[11px] text-gray-500">Vale para a tela de acesso, o portal do cidadão e o Diário Oficial, de todas as UGs. PNG com fundo transparente, até 5 MB.</p>
+                            </div>
+                        </div>
+                        {! brasaoPrevia && (
+                            <div className="mt-4 border-t border-gray-100 pt-3">
+                                <label htmlFor="identidade-brasao-ug" className="block text-xs font-medium text-gray-700 mb-1">Sem brasão do município, usar o da UG</label>
+                                <select id="identidade-brasao-ug" value={form.data.brasao_ug_id} onChange={(e) => form.setData('brasao_ug_id', e.target.value)} className="ds-input">
+                                    <option value="">Automático (primeira UG com brasão)</option>
+                                    {ugs.map((u) => <option key={u.id} value={u.id} disabled={! u.tem_brasao}>{u.nome}{u.tem_brasao ? '' : ' — sem brasão'}</option>)}
+                                </select>
+                                <p className="mt-1 text-[11px] text-gray-500">O brasão da UG é enviado no cadastro dela (Configurações › Unidades Gestoras).{ugBrasao && ! ugBrasao.tem_brasao ? ' Esta UG ainda não tem brasão.' : ''}</p>
+                            </div>
+                        )}
                     </Card>
 
                     <Card title="Imagem de fundo da tela de acesso">
@@ -94,9 +125,11 @@ export default function IdentidadeVisual({ identidade, ugs = [], padrao }) {
                         <div className="relative h-48 bg-cover bg-center flex items-center justify-center" style={fundoPrevia ? { backgroundImage: `url(${fundoPrevia})` } : { background: 'linear-gradient(135deg, var(--color-cyan-50), white, var(--color-blue-50))' }}>
                             {fundoPrevia && <div className="absolute inset-0 bg-white/75" />}
                             <div className="relative text-center">
-                                {ugBrasao?.tem_brasao || (! form.data.brasao_ug_id && ugs.some((u) => u.tem_brasao))
-                                    ? <img src={`/identidade/brasao?ug=${form.data.brasao_ug_id || ''}&t=${Date.now() % 1000}`} alt="" className="h-16 mx-auto mb-2" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-                                    : null}
+                                {brasaoPrevia
+                                    ? <img src={brasaoPrevia} alt="" className="h-16 mx-auto mb-2" />
+                                    : brasaoDaUg
+                                        ? <img src={`/identidade/brasao?ug=${form.data.brasao_ug_id || ''}&t=${Date.now() % 1000}`} alt="" className="h-16 mx-auto mb-2" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                                        : null}
                                 <p className="text-sm font-bold text-slate-700">Tela de acesso</p>
                             </div>
                         </div>
