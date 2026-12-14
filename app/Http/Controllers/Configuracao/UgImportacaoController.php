@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Configuracao;
 
 use App\Http\Controllers\Controller;
+use App\Services\Importacao\EscolhaInvalidaException;
 use App\Services\Importacao\OrigemIndisponivelException;
 use App\Services\Importacao\UgsDoGpe2;
 use App\Tenant\TenantContext;
@@ -15,9 +16,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * "Importar do GPE2" no cadastro de UG: as gestoras do GPE2 do município, para marcar quais viram
- * UG (ou atualizam a UG ligada) e a que UG cada uma se liga. Só as UGs — organograma e usuários
- * continuam no `docs:importar-estrutura`.
+ * "Importar do GPE2" na lista de UGs: as gestoras do GPE2 do município, para marcar quais viram UG
+ * (ou atualizam a UG já ligada) e, se for o caso, qual UG do mesmo tipo cada uma substitui. Só as
+ * UGs — organograma e usuários continuam no `docs:importar-estrutura`.
  */
 class UgImportacaoController extends Controller
 {
@@ -47,12 +48,12 @@ class UgImportacaoController extends Controller
             throw ValidationException::withMessages(['gestoras' => 'A mesma UG foi escolhida para duas gestoras.']);
         }
 
+        // Os erros voltam como erro de validação: aparecem dentro da janela, que continua aberta.
         try {
-            $importacao = $this->importacao();
-        } catch (OrigemIndisponivelException $e) {
-            return back()->with('error', $e->getMessage());
+            $r = DB::transaction(fn () => $this->importacao()->importar($escolhas));
+        } catch (OrigemIndisponivelException|EscolhaInvalidaException $e) {
+            throw ValidationException::withMessages(['gestoras' => $e->getMessage()]);
         }
-        $r = DB::transaction(fn () => $importacao->importar($escolhas));
 
         return redirect()->route('configuracoes.ugs.index')->with('success',
             trim(count($r['mapa']) . ' UG(s) importada(s) do GPE2. ' . implode(' ', $r['avisos'])));

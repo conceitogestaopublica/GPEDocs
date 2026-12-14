@@ -6,8 +6,6 @@ import { useState } from 'react';
 import AdminLayout from '../../../Layouts/AdminLayout';
 import CadastroLayout, { CadastroSecao } from '../../../Components/CadastroLayout';
 import EnderecoForm from '../../../Components/EnderecoForm';
-import Button from '../../../Components/Button';
-import ImportarDoGpe2 from './ImportarDoGpe2';
 
 export default function UgForm({ ug, tipos = [] }) {
     const isEdit = !! ug;
@@ -43,7 +41,6 @@ export default function UgForm({ ug, tipos = [] }) {
         observacoes:   ug?.observacoes || '',
     });
 
-    const [importando, setImportando] = useState(false);
     const [brasaoPreview, setBrasaoPreview] = useState(null);
     const [bannerPreview, setBannerPreview] = useState(null);
 
@@ -130,7 +127,6 @@ export default function UgForm({ ug, tipos = [] }) {
                 erros={errors}
                 labelSalvar={isEdit ? 'Salvar alterações' : 'Criar UG'}
                 iconeSalvar={isEdit ? 'fas fa-save' : 'fas fa-plus'}
-                acoes={<Button variant="secondary" type="button" icon="fas fa-file-import" onClick={() => setImportando(true)}>Importar do GPE2</Button>}
             >
                 <CadastroSecao
                     icone="fa-info-circle"
@@ -327,7 +323,6 @@ export default function UgForm({ ug, tipos = [] }) {
                         className="ds-input !h-auto" rows={3} placeholder="Anote informações adicionais..." />
                 </CadastroSecao>
             </CadastroLayout>
-            <ImportarDoGpe2 show={importando} onClose={() => setImportando(false)} />
         </AdminLayout>
     );
 }

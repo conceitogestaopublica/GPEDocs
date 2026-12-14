@@ -7,9 +7,11 @@ import { useState } from 'react';
 import AdminLayout from '../../../Layouts/AdminLayout';
 import PageHeader from '../../../Components/PageHeader';
 import Card from '../../../Components/Card';
+import ImportarDoGpe2 from './ImportarDoGpe2';
 
 export default function UgsIndex({ ugs }) {
     const [busca, setBusca] = useState('');
+    const [importando, setImportando] = useState(false);
 
     const filtrar = (lista) => {
         if (! busca.trim()) return lista;
@@ -28,12 +30,18 @@ export default function UgsIndex({ ugs }) {
         <AdminLayout>
             <Head title="Unidades Gestoras" />
             <PageHeader title="Unidades Gestoras" subtitle="Cadastro de UGs com configuração de organograma próprio">
+                <button type="button" onClick={() => setImportando(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 border border-gray-200 bg-white text-gray-700 text-sm font-medium rounded-xl hover:bg-gray-50 transition-colors">
+                    <i className="fas fa-file-import" aria-hidden="true" />
+                    Importar do GPE2
+                </button>
                 <Link href="/configuracoes/ugs/create"
                     className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 transition-colors">
                     <i className="fas fa-plus" />
                     Nova UG
                 </Link>
             </PageHeader>
+            <ImportarDoGpe2 show={importando} onClose={() => setImportando(false)} />
 
             <div className="bg-white rounded-xl border border-gray-200 p-3 mb-3 flex items-center gap-2">
                 <div className="relative flex-1">

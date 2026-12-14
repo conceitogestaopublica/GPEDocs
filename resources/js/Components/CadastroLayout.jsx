@@ -23,7 +23,6 @@
  *   processing: bool
  *   erros: erros de validacao do servidor ({ campo: mensagem }), listados junto do botao de salvar
  *   labelSalvar: texto do botao
- *   acoes: botões extras no cabeçalho, à direita do título (opcional)
  *   children: cards do formulario
  */
 import { Link } from '@inertiajs/react';
@@ -42,7 +41,6 @@ export default function CadastroLayout({
     erros = {},
     labelSalvar = 'Salvar',
     iconeSalvar = 'fas fa-check',
-    acoes = null,
     children,
 }) {
     // O botão fica no fim da tela e os campos, lá em cima: só a mensagem ao lado do campo pode
@@ -66,7 +64,6 @@ export default function CadastroLayout({
                         <h1 className="text-lg font-bold text-gray-800">{titulo}</h1>
                         {subtitulo && <p className="text-xs text-gray-500 mt-0.5">{subtitulo}</p>}
                     </div>
-                    {acoes && <div className="flex shrink-0 gap-2">{acoes}</div>}
                 </div>
 
                 {/* Cards do form */}

@@ -93,27 +93,34 @@ final class UgsDoGpe2
 
     /**
      * O que a importação faria com cada gestora, para a tela escolher: a UG já ligada a ela, a UG da
-     * tela de mesmo CNPJ (sugestão) ou nenhuma (UG nova); e as UGs ainda sem gestora, para ligar à mão.
+     * tela de mesmo CNPJ e mesmo tipo (sugestão) ou nenhuma (UG nova); e as UGs ainda sem gestora,
+     * que a gestora pode substituir quando o tipo é o mesmo.
      *
-     * @return array{gestoras: list<array<string,mixed>>, ugs_sem_gestora: list<array{id:int,nome:string,codigo:string,cnpj:?string}>}
+     * @return array{gestoras: list<array<string,mixed>>, ugs_sem_gestora: list<array{id:int,nome:string,codigo:string,cnpj:?string,tipo_id:int}>}
      */
     public function previa(): array
     {
-        $tipos = DB::table('ug_tipos')->pluck('nome', 'categoria')->all();
+        $tipos = DB::table('ug_tipos')->get(['id', 'nome', 'categoria'])->keyBy('categoria');
         $porCnpj = $this->gestorasPorCnpj();
-        $semGestora = DB::table('ugs')->whereNull('legado_orgao_id')->orderBy('codigo')->get(['id', 'nome', 'codigo', 'cnpj']);
+        $semGestora = DB::table('ugs')->whereNull('legado_orgao_id')->orderBy('codigo')->get(['id', 'nome', 'codigo', 'cnpj', 'tipo_id']);
         $ligadas = DB::table('ugs')->whereNotNull('legado_orgao_id')->get(['id', 'nome', 'legado_orgao_id'])->keyBy('legado_orgao_id');
 
         $gestoras = $this->gestoras()->map(function ($g) use ($tipos, $porCnpj, $semGestora, $ligadas) {
             $ligada = $ligadas->get($g->id);
+            $tipo = isset($g->categoria) ? $tipos->get($g->categoria) : null;
             $sugerida = $ligada ? null : $this->ugDeMesmoCnpj($g, $porCnpj, $semGestora);
+            if ($sugerida && $tipo && (int) $sugerida->tipo_id !== (int) $tipo->id) {
+                $sugerida = null;
+            }
 
             return [
                 'id'        => (int) $g->id,
                 'codigo'    => (string) ($g->codigo_tce ?? $g->id),
                 'nome'      => self::texto($g->nome),
                 'cnpj'      => self::cnpj($g->doc),
-                'tipo'      => isset($g->categoria) ? ($tipos[$g->categoria] ?? null) : null,
+                'tipo'      => $tipo?->nome,
+                // Sem tipo (base antiga do GPE2): pode substituir UG de qualquer tipo.
+                'tipo_id'   => $tipo ? (int) $tipo->id : null,
                 'ativa'     => $this->ativa($g),
                 'ug_ligada' => $ligada ? ['id' => (int) $ligada->id, 'nome' => $ligada->nome] : null,
                 'ug_sugerida' => $sugerida ? (int) $sugerida->id : null,
@@ -122,7 +129,8 @@ final class UgsDoGpe2
 
         return [
             'gestoras' => $gestoras,
-            'ugs_sem_gestora' => $semGestora->map(fn ($u) => ['id' => (int) $u->id, 'nome' => $u->nome, 'codigo' => $u->codigo, 'cnpj' => $u->cnpj])->values()->all(),
+            'ugs_sem_gestora' => $semGestora->map(fn ($u) => ['id' => (int) $u->id, 'nome' => $u->nome, 'codigo' => $u->codigo, 'cnpj' => $u->cnpj,
+                'tipo_id' => (int) $u->tipo_id])->values()->all(),
         ];
     }
 
@@ -158,7 +166,8 @@ final class UgsDoGpe2
             if ($escolhas !== null && ! array_key_exists((int) $g->id, $escolhas)) {
                 continue;
             }
-            $aviso = $escolhas === null ? $this->ligarUgPorCnpj($g, $porCnpj) : $this->ligarUgEscolhida($g, $escolhas[(int) $g->id]);
+            $aviso = $escolhas === null ? $this->ligarUgPorCnpj($g, $porCnpj)
+                : $this->ligarUgEscolhida($g, $escolhas[(int) $g->id], $tiposPorCategoria);
             if ($aviso) {
                 $avisos[] = $aviso;
             }
@@ -270,19 +279,29 @@ final class UgsDoGpe2
         return "UG \"{$ug->nome}\" (cadastrada pela tela) ligada à gestora {$g->id} pelo CNPJ.";
     }
 
-    /** A UG escolhida na tela passa a ser a da gestora (se ainda não tiver gestora). */
-    private function ligarUgEscolhida(object $g, ?int $ugId): ?string
+    /**
+     * A gestora substitui a UG escolhida na tela: a UG passa a ser dela e é atualizada com os dados do
+     * GPE2. Só UG ainda sem gestora e do mesmo tipo da gestora (Câmara com Câmara).
+     *
+     * @throws EscolhaInvalidaException
+     */
+    private function ligarUgEscolhida(object $g, ?int $ugId, array $tiposPorCategoria): ?string
     {
         if (! $ugId || DB::table('ugs')->where('legado_orgao_id', $g->id)->exists()) {
             return null;
         }
-        $ug = DB::table('ugs')->where('id', $ugId)->whereNull('legado_orgao_id')->first(['id', 'nome']);
-        if (! $ug) {
-            return 'A UG escolhida para "' . self::texto($g->nome) . '" já está ligada a outra gestora: foi criada uma UG nova.';
+        $nome = self::texto($g->nome);
+        $ug = DB::table('ugs')->where('id', $ugId)->first(['id', 'nome', 'tipo_id', 'legado_orgao_id']);
+        if (! $ug || $ug->legado_orgao_id !== null) {
+            throw new EscolhaInvalidaException("A UG escolhida para \"{$nome}\" já é de outra gestora. Abra a importação de novo.");
+        }
+        $tipo = isset($g->categoria) ? ($tiposPorCategoria[$g->categoria] ?? null) : null;
+        if ($tipo && (int) $tipo !== (int) $ug->tipo_id) {
+            throw new EscolhaInvalidaException("\"{$nome}\" só pode substituir uma UG do mesmo tipo; \"{$ug->nome}\" é de outro tipo.");
         }
         DB::table('ugs')->where('id', $ug->id)->update(['legado_orgao_id' => $g->id]);
 
-        return "UG \"{$ug->nome}\" ligada à gestora \"" . self::texto($g->nome) . '".';
+        return "UG \"{$ug->nome}\" substituída pela gestora \"{$nome}\".";
     }
 
     /** A sugestão da tela: a mesma regra do comando (CNPJ exclusivo dos dois lados). */

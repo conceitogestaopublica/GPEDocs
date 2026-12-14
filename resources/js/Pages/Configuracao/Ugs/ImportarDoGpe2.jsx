@@ -1,8 +1,9 @@
 /**
- * "Importar do GPE2" (cadastro de UG): as gestoras do GPE2 do município, para marcar quais viram UG
- * aqui. Cada gestora marcada se liga a uma UG — a que já é dela, a escolhida na lista (sugerida pelo
- * CNPJ) ou uma UG nova. Só as UGs: organograma e usuários não são tocados.
+ * "Importar do GPE2" (lista de UGs): busca as gestoras do GPE2 do município para marcar quais
+ * importar. Cada gestora marcada vira uma UG nova ou substitui uma UG existente do MESMO tipo
+ * (sugerida pelo CNPJ); a que já tem UG só a atualiza. Só as UGs: organograma e usuários não mudam.
  */
+import axios from 'axios';
 import { router } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../../../Components/Modal';
@@ -21,7 +22,7 @@ export default function ImportarDoGpe2({ show, onClose }) {
     useEffect(() => {
         if (! show) return;
         setPrevia(null); setErro(null); setMarcadas({});
-        window.axios.get('/configuracoes/ugs/importar-gpe2')
+        axios.get('/configuracoes/ugs/importar-gpe2', { headers: { Accept: 'application/json' } })
             .then(({ data }) => {
                 setPrevia(data);
                 setLigacoes(Object.fromEntries(data.gestoras.map((g) => [g.id, g.ug_sugerida ? String(g.ug_sugerida) : NOVA])));
@@ -35,7 +36,9 @@ export default function ImportarDoGpe2({ show, onClose }) {
         if (todas.current) todas.current.indeterminate = qtd > 0 && qtd < gestoras.length;
     }, [qtd, gestoras.length]);
 
-    // Uma UG só pode ser ligada a uma gestora: a escolhida numa linha some das outras.
+    // Só substitui UG do mesmo tipo (gestora sem tipo, de base antiga do GPE2: qualquer uma).
+    const substituiveis = (g) => (previa?.ugs_sem_gestora ?? []).filter((u) => ! g.tipo_id || u.tipo_id === g.tipo_id);
+    // Uma UG só pode ser substituída por uma gestora: a escolhida numa linha fica desabilitada nas outras.
     const ugEmUso = (ugId, gestoraId) => gestoras.some((g) => g.id !== gestoraId && marcadas[g.id] && ligacoes[g.id] === String(ugId));
 
     const importar = () => {
@@ -53,8 +56,9 @@ export default function ImportarDoGpe2({ show, onClose }) {
     return (
         <Modal show={show} onClose={onClose} title="Importar gestoras do GPE2" maxWidth="4xl">
             <p className="text-xs text-gray-500 mb-3">
-                Marque as gestoras que devem ser UGs aqui. A UG ligada a uma gestora é atualizada com nome, CNPJ, endereço e tipo
-                do GPE2; o código, o e-mail, os níveis do organograma e o endereço no portal continuam como estão.
+                Marque as gestoras a importar. Cada uma vira uma UG nova ou substitui uma UG existente do mesmo tipo: a UG
+                substituída recebe nome, CNPJ, endereço e tipo do GPE2 e mantém o código, o e-mail, os níveis do organograma
+                e o endereço no portal.
             </p>
 
             {erro && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{erro}</div>}
@@ -97,9 +101,9 @@ export default function ImportarDoGpe2({ show, onClose }) {
                                             <select aria-label={`UG para ${g.nome}`} className="ds-input text-xs" value={ligacoes[g.id] ?? NOVA}
                                                 onChange={(e) => setLigacoes((l) => ({ ...l, [g.id]: e.target.value }))}>
                                                 <option value={NOVA}>Criar uma UG nova</option>
-                                                {previa.ugs_sem_gestora.map((u) => (
+                                                {substituiveis(g).map((u) => (
                                                     <option key={u.id} value={u.id} disabled={ugEmUso(u.id, g.id)}>
-                                                        Ligar a {u.codigo} · {u.nome}{u.cnpj ? ` (${u.cnpj})` : ''}{g.ug_sugerida === u.id ? ' — mesmo CNPJ' : ''}
+                                                        Substituir {u.codigo} · {u.nome}{u.cnpj ? ` (${u.cnpj})` : ''}{g.ug_sugerida === u.id ? ' — mesmo CNPJ' : ''}
                                                     </option>
                                                 ))}
                                             </select>

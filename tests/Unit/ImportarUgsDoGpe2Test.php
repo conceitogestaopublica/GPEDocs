@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Services\Importacao\EscolhaInvalidaException;
 use App\Services\Importacao\UgsDoGpe2;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
@@ -12,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
- * "Importar do GPE2" no cadastro de UG: só as gestoras marcadas, cada uma ligada à UG escolhida.
+ * "Importar do GPE2" na lista de UGs: só as gestoras marcadas; cada uma vira UG nova ou substitui
+ * a UG escolhida, só do mesmo tipo.
  * Origem (gestoras do GPE2) e destino (`ugs`) mínimos em SQLite na memória.
  */
 class ImportarUgsDoGpe2Test extends TestCase
@@ -71,15 +73,15 @@ class ImportarUgsDoGpe2Test extends TestCase
     }
 
     /** UG cadastrada pela tela, sem CNPJ (Santo Antônio): só a escolha na tela a liga. */
-    private function ugDaTela(string $codigo, string $email, string $slug): int
+    private function ugDaTela(string $codigo, string $email, string $slug, int $tipo = 1): int
     {
-        return DB::table('ugs')->insertGetId(['codigo' => $codigo, 'nome' => 'Santo Antonio do Amparo', 'email_institucional' => $email,
+        return DB::table('ugs')->insertGetId(['codigo' => $codigo, 'tipo_id' => $tipo, 'nome' => 'Santo Antonio do Amparo', 'email_institucional' => $email,
             'nivel_1_label' => 'Secretaria', 'nivel_2_label' => 'Diretoria', 'nivel_3_label' => 'Setor', 'portal_slug' => $slug]);
     }
 
     public function test_liga_a_ug_escolhida_e_atualiza_so_o_que_vem_do_gpe2(): void
     {
-        $camara = $this->ugDaTela('02', 'camara@example.com', 'cmsanto-test');
+        $camara = $this->ugDaTela('02', 'camara@example.com', 'cmsanto-test', tipo: 2);
 
         $r = $this->importacao()->importar([8 => $camara]);
 
@@ -132,5 +134,31 @@ class ImportarUgsDoGpe2Test extends TestCase
         $this->importacao()->importar([7 => $pm]);
         $porId = collect($this->importacao()->previa()['gestoras'])->keyBy('id');
         $this->assertSame($pm, $porId[7]['ug_ligada']['id']);
+    }
+
+    public function test_so_substitui_ug_do_mesmo_tipo(): void
+    {
+        // A UG da Câmara cadastrada pela tela ficou com o tipo padrão (Prefeitura).
+        $ug = $this->ugDaTela('02', 'camara@example.com', 'cmsanto-test', tipo: 1);
+
+        try {
+            $this->importacao()->importar([8 => $ug]);
+            $this->fail('Deveria recusar UG de outro tipo.');
+        } catch (EscolhaInvalidaException $e) {
+            $this->assertStringContainsString('mesmo tipo', $e->getMessage());
+        }
+        $this->assertNull(DB::table('ugs')->where('id', $ug)->value('legado_orgao_id'));
+    }
+
+    public function test_previa_nao_sugere_ug_de_mesmo_cnpj_e_outro_tipo(): void
+    {
+        $ug = $this->ugDaTela('02', 'camara@example.com', 'cmsanto-test', tipo: 1);
+        DB::table('ugs')->where('id', $ug)->update(['cnpj' => '22222222000122']);
+
+        $previa = $this->importacao()->previa();
+        $camara = collect($previa['gestoras'])->firstWhere('id', 8);
+        $this->assertNull($camara['ug_sugerida']);
+        $this->assertSame(2, $camara['tipo_id']);
+        $this->assertSame(1, $previa['ugs_sem_gestora'][0]['tipo_id']);
     }
 }
