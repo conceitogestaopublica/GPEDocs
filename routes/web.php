@@ -574,6 +574,9 @@ Route::middleware('auth')->group(function () {
 
         // Unidades Gestoras + organograma + banners do portal
         Route::middleware('can:admin.ugs')->group(function () {
+        // "Importar do GPE2" no cadastro de UG (antes do resource: `ugs/importar-gpe2` não é uma UG)
+        Route::get('ugs/importar-gpe2', [\App\Http\Controllers\Configuracao\UgImportacaoController::class, 'previa'])->name('ugs.importar-gpe2');
+        Route::post('ugs/importar-gpe2', [\App\Http\Controllers\Configuracao\UgImportacaoController::class, 'importar'])->name('ugs.importar-gpe2.salvar');
         Route::resource('ugs', \App\Http\Controllers\Configuracao\UgController::class)->except(['show']);
         Route::post('ugs/{id}/toggle-ativo', [\App\Http\Controllers\Configuracao\UgController::class, 'toggleAtivo'])->name('ugs.toggle-ativo');
 

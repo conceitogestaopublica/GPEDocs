@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
-use App\Console\Commands\ImportarEstrutura;
+use App\Services\Importacao\UgsDoGpe2;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -30,9 +30,7 @@ class ImportarEstruturaCnpjTest extends TestCase
 
     private function ligar(object $gestora, array $gestorasPorCnpj): ?string
     {
-        $metodo = new \ReflectionMethod(ImportarEstrutura::class, 'ligarUgPorCnpj');
-
-        return $metodo->invoke(app(ImportarEstrutura::class), $gestora, collect($gestorasPorCnpj));
+        return (new UgsDoGpe2(DB::connection(), 'teste'))->ligarUgPorCnpj($gestora, collect($gestorasPorCnpj));
     }
 
     private function gestora(int $id, string $doc): object
