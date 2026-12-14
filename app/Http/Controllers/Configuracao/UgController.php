@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Configuracao;
 use App\Http\Controllers\Controller;
 use App\Models\Logradouro;
 use App\Models\Ug;
+use App\Models\UgTipo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -24,6 +25,7 @@ class UgController extends Controller
             // do portal (admin-portal), de nenhum município.
             'portal_slug'         => ['nullable', 'string', 'max:56', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', 'not_in:admin', 'unique:ugs,portal_slug'.$ignorar],
             'nome'                => ['required', 'string', 'max:200'],
+            'tipo_id'             => ['required', 'integer', 'exists:ug_tipos,id'],
             'cnpj'                => ['nullable', 'string', 'max:18'],
             'cep'                 => ['nullable', 'string', 'max:9'],
             'logradouro'          => ['nullable', 'string', 'max:200'],
@@ -52,6 +54,12 @@ class UgController extends Controller
         ];
     }
 
+    /** @return \Illuminate\Support\Collection<int, UgTipo> */
+    private function tipos()
+    {
+        return UgTipo::orderBy('id')->get(['id', 'nome']);
+    }
+
     public function index(): Response
     {
         $ugs = Ug::withCount(['organograma', 'usuarios'])
@@ -66,7 +74,7 @@ class UgController extends Controller
 
     public function create(): Response
     {
-        return Inertia::render('Configuracao/Ugs/Form', ['ug' => null]);
+        return Inertia::render('Configuracao/Ugs/Form', ['ug' => null, 'tipos' => $this->tipos()]);
     }
 
     public function edit($id): Response
@@ -84,7 +92,7 @@ class UgController extends Controller
             ? route('configuracoes.ug.banner', ['id' => $ug->id])
             : null;
 
-        return Inertia::render('Configuracao/Ugs/Form', ['ug' => $payload]);
+        return Inertia::render('Configuracao/Ugs/Form', ['ug' => $payload, 'tipos' => $this->tipos()]);
     }
 
     public function store(Request $request)

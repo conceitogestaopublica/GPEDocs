@@ -7,12 +7,13 @@ import AdminLayout from '../../../Layouts/AdminLayout';
 import CadastroLayout, { CadastroSecao } from '../../../Components/CadastroLayout';
 import EnderecoForm from '../../../Components/EnderecoForm';
 
-export default function UgForm({ ug }) {
+export default function UgForm({ ug, tipos = [] }) {
     const isEdit = !! ug;
 
     const { data, setData, post, processing, errors } = useForm({
         codigo:        ug?.codigo || '',
         portal_slug:   ug?.portal_slug || '',
+        tipo_id:       ug?.tipo_id ? String(ug.tipo_id) : String(tipos[0]?.id ?? ''),
         nome:          ug?.nome || '',
         cnpj:          ug?.cnpj || '',
         cep:           ug?.cep || '',
@@ -132,7 +133,7 @@ export default function UgForm({ ug }) {
                     titulo="Identificação"
                     descricao="Código, nome e CNPJ da UG"
                 >
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-4 gap-3">
                         <div>
                             <label className="block text-xs font-medium text-gray-700 mb-1">
                                 Código <span className="text-red-500">*</span>
@@ -148,6 +149,18 @@ export default function UgForm({ ug }) {
                             <input type="text" value={data.nome} onChange={(e) => setData('nome', e.target.value)}
                                 className="ds-input" maxLength={200} placeholder="Ex: Prefeitura Municipal de Brumadinho" />
                             {errors.nome && <p className="mt-1 text-xs text-red-600">{errors.nome}</p>}
+                        </div>
+                        <div>
+                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                                Tipo <span className="text-red-500">*</span>
+                            </label>
+                            <select value={data.tipo_id} onChange={(e) => setData('tipo_id', e.target.value)} className="ds-input">
+                                {tipos.map((t) => (
+                                    <option key={t.id} value={t.id}>{t.nome}</option>
+                                ))}
+                            </select>
+                            <p className="text-[11px] text-gray-400 mt-1">Define o título no Portal do Cidadão (ex.: Câmara Municipal).</p>
+                            {errors.tipo_id && <p className="mt-1 text-xs text-red-600">{errors.tipo_id}</p>}
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

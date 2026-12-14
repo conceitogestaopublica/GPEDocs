@@ -20,6 +20,7 @@ class Ug extends Model
     protected $fillable = [
         'codigo',
         'portal_slug',
+        'tipo_id',
         'legado_orgao_id',
         'nome',
         'cnpj',
@@ -58,6 +59,12 @@ class Ug extends Model
     public function scopeDoPortal(Builder $query): void
     {
         $query->where('ativo', true)->whereNotNull('portal_slug');
+    }
+
+    /** Tipo da UG (Prefeitura, Câmara…): define o título da unidade no portal. */
+    public function tipo(): BelongsTo
+    {
+        return $this->belongsTo(UgTipo::class, 'tipo_id');
     }
 
     public function logradouro(): BelongsTo

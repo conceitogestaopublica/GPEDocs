@@ -6,7 +6,6 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\TenantAware;
 use App\Models\Logradouro;
-use App\Models\Ug;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Permissoes;
@@ -291,9 +290,11 @@ class ImportarEstrutura extends Command
         // cadastrada pela tela (ver ligarUgPorCnpj).
         $gestorasPorCnpj = $gestoras->countBy(fn ($g) => preg_replace('/\D/', '', (string) $g->doc));
 
+        $tiposPorCategoria = DB::table('ug_tipos')->pluck('id', 'categoria')->all();
+
         $mapa = [];
         $avisos = [];
-        $this->components->task("UGs ({$gestoras->count()} gestoras)", function () use ($gestoras, $primeiraDoCodigo, $gestorasPorCnpj, &$mapa, &$avisos) {
+        $this->components->task("UGs ({$gestoras->count()} gestoras)", function () use ($gestoras, $primeiraDoCodigo, $gestorasPorCnpj, $tiposPorCategoria, &$mapa, &$avisos) {
             foreach ($gestoras as $g) {
                 $aviso = $this->ligarUgPorCnpj($g, $gestorasPorCnpj);
                 if ($aviso) {
@@ -324,11 +325,11 @@ class ImportarEstrutura extends Command
                 ]);
                 $complemento = preg_match('/^\**$/', (string) $g->comple_lograd) ? null : $this->texto($g->comple_lograd);
 
-                $categoria = in_array($g->categoria ?? null, array_keys(Ug::CATEGORIAS), true)
-                    ? ['categoria' => $g->categoria]
-                    : [];   // sem tipo no GPE2: mantém o que estiver na UG
+                // Tipo da UG pela categoria do tipo da gestora no GPE2; sem ela, a UG nova fica com o
+                // padrão (Prefeitura) e a que já existe mantém o seu.
+                $tipo = isset($g->categoria, $tiposPorCategoria[$g->categoria]) ? ['tipo_id' => $tiposPorCategoria[$g->categoria]] : [];
 
-                DB::table('ugs')->updateOrInsert(['legado_orgao_id' => $g->id], $categoria + [
+                DB::table('ugs')->updateOrInsert(['legado_orgao_id' => $g->id], $tipo + [
                     'codigo'              => 'UG-' . $codigo,
                     'nome'                => $this->texto($g->nome),
                     'cnpj'                => $this->cnpj($g->doc),
