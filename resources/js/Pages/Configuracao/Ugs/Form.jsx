@@ -70,6 +70,7 @@ export default function UgForm({ ug }) {
     const obrigatoriosFaltando =
         ! data.codigo.trim() ||
         ! data.nome.trim() ||
+        ! data.email_institucional.trim() ||
         ! data.nivel_1_label.trim() ||
         ! data.nivel_2_label.trim() ||
         ! data.nivel_3_label.trim();
@@ -166,12 +167,12 @@ export default function UgForm({ ug }) {
                                     value={data.portal_slug}
                                     onChange={(e) => setData('portal_slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                                     className="ds-input flex-1 font-mono"
-                                    maxLength={80}
+                                    maxLength={56}
                                     placeholder="ex: pmparaguacu"
                                 />
-                                <span className="text-xs text-gray-400 whitespace-nowrap">.gpedocs.com.br</span>
+                                <span className="text-xs text-gray-400 whitespace-nowrap">-portal.gpecloud.com.br</span>
                             </div>
-                            <p className="text-[11px] text-gray-400 mt-1">Endereço público da Carta de Serviços. Letras minúsculas, números e hífen.</p>
+                            <p className="text-[11px] text-gray-400 mt-1">Endereço desta unidade no Portal do Cidadão. Letras minúsculas, números e hífen. Vazio = fora do portal.</p>
                             {errors.portal_slug && <p className="mt-1 text-xs text-red-600">{errors.portal_slug}</p>}
                         </div>
                     </div>
@@ -293,7 +294,7 @@ export default function UgForm({ ug }) {
                         </div>
                     </div>
                     <div>
-                        <label className="block text-xs font-medium text-gray-700 mb-1">E-mail institucional</label>
+                        <label className="block text-xs font-medium text-gray-700 mb-1">E-mail institucional <span className="text-red-500">*</span></label>
                         <input type="email" value={data.email_institucional} onChange={(e) => setData('email_institucional', e.target.value)}
                             className="ds-input" maxLength={150} placeholder="contato@exemplo.mg.gov.br" />
                         {errors.email_institucional && <p className="mt-1 text-xs text-red-600">{errors.email_institucional}</p>}

@@ -17,9 +17,12 @@ class UgController extends Controller
     /** @var array<int,string> Regras comuns entre store e update (com excecao do unique do codigo) */
     private function regrasComuns(?int $ignoreId = null): array
     {
-        $portalSlugUnique = 'unique:ugs,portal_slug'.($ignoreId ? ",{$ignoreId}" : '');
+        $ignorar = $ignoreId ? ",{$ignoreId}" : '';
         return [
-            'portal_slug'         => ['nullable', 'string', 'max:80', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', $portalSlugUnique],
+            // O endereço do portal é `{portal_slug}-portal.gpecloud.com.br`: o primeiro trecho de um
+            // endereço tem no máximo 63 caracteres (56 + "-portal"). `admin` é o endereço central
+            // do portal (admin-portal), de nenhum município.
+            'portal_slug'         => ['nullable', 'string', 'max:56', 'regex:/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/', 'not_in:admin', 'unique:ugs,portal_slug'.$ignorar],
             'nome'                => ['required', 'string', 'max:200'],
             'cnpj'                => ['nullable', 'string', 'max:18'],
             'cep'                 => ['nullable', 'string', 'max:9'],
@@ -30,7 +33,8 @@ class UgController extends Controller
             'cidade'              => ['nullable', 'string', 'max:100'],
             'uf'                  => ['nullable', 'string', 'size:2'],
             'telefone'            => ['nullable', 'string', 'max:50'],
-            'email_institucional' => ['nullable', 'email', 'max:150'],
+            // Obrigatório e único na tabela `ugs`: sem a regra, o banco recusa e a tela dá erro 500.
+            'email_institucional' => ['required', 'email', 'max:150', 'unique:ugs,email_institucional'.$ignorar],
             'site'                => ['nullable', 'string', 'max:150'],
             'brasao'              => ['nullable', 'image', 'mimes:png,jpg,jpeg', 'max:5120'], // 5MB
             'remover_brasao'      => ['nullable', 'boolean'],
