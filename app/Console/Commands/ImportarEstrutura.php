@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\TenantAware;
 use App\Models\Logradouro;
+use App\Models\Ug;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\Permissoes;
@@ -266,9 +267,15 @@ class ImportarEstrutura extends Command
             ->leftJoin('municipio as m', 'm.id', '=', 'b.municipio_id')
             ->orderBy('g.codigo_tce')
             ->orderBy('g.id')
-            ->get(['g.id', 'g.codigo_tce', 'g.dt_encerramento', 'p.nome', 'p.doc', 'p.email',
+            // Tipo da gestora (prefeitura, camara…): `gestora_tipo.categoria` do GPE2. Base antiga sem a
+            // coluna: a UG fica sem tipo (preenchido na tela).
+            ->when($origem->getSchemaBuilder()->hasColumn('gestora_tipo', 'categoria'), fn ($q) => $q
+                ->leftJoin('gestora_tipo as gt', 'gt.id', '=', 'g.tipo_id')
+                ->addSelect('gt.categoria'))
+            ->addSelect(['g.id', 'g.codigo_tce', 'g.dt_encerramento', 'p.nome', 'p.doc', 'p.email',
                 'p.numero_lograd', 'p.comple_lograd', 'l.nome as logradouro', 'l.cep', 'b.nome as bairro',
-                'm.nome as cidade', 'm.uf_id as uf']);
+                'm.nome as cidade', 'm.uf_id as uf'])
+            ->get();
 
         // O código do TCE NÃO é único: fundos municipais costumam prestar contas
         // junto com a Prefeitura e repetem o código dela (Taquaraçu: Prefeitura e
@@ -280,9 +287,19 @@ class ImportarEstrutura extends Command
             $primeiraDoCodigo[$tce] = min($primeiraDoCodigo[$tce] ?? PHP_INT_MAX, (int) $g->id);
         }
 
+        // Quantas gestoras de origem têm cada CNPJ: só a que tem um CNPJ exclusivo é ligada a uma UG
+        // cadastrada pela tela (ver ligarUgPorCnpj).
+        $gestorasPorCnpj = $gestoras->countBy(fn ($g) => preg_replace('/\D/', '', (string) $g->doc));
+
         $mapa = [];
-        $this->components->task("UGs ({$gestoras->count()} gestoras)", function () use ($gestoras, $primeiraDoCodigo, &$mapa) {
+        $avisos = [];
+        $this->components->task("UGs ({$gestoras->count()} gestoras)", function () use ($gestoras, $primeiraDoCodigo, $gestorasPorCnpj, &$mapa, &$avisos) {
             foreach ($gestoras as $g) {
+                $aviso = $this->ligarUgPorCnpj($g, $gestorasPorCnpj);
+                if ($aviso) {
+                    $avisos[] = $aviso;
+                }
+
                 $tce = (string) ($g->codigo_tce ?? $g->id);
                 $codigo = str_pad($tce, 3, '0', STR_PAD_LEFT)
                     . ($primeiraDoCodigo[$tce] === (int) $g->id ? '' : '-' . $g->id);
@@ -307,7 +324,11 @@ class ImportarEstrutura extends Command
                 ]);
                 $complemento = preg_match('/^\**$/', (string) $g->comple_lograd) ? null : $this->texto($g->comple_lograd);
 
-                DB::table('ugs')->updateOrInsert(['legado_orgao_id' => $g->id], [
+                $categoria = in_array($g->categoria ?? null, array_keys(Ug::CATEGORIAS), true)
+                    ? ['categoria' => $g->categoria]
+                    : [];   // sem tipo no GPE2: mantém o que estiver na UG
+
+                DB::table('ugs')->updateOrInsert(['legado_orgao_id' => $g->id], $categoria + [
                     'codigo'              => 'UG-' . $codigo,
                     'nome'                => $this->texto($g->nome),
                     'cnpj'                => $this->cnpj($g->doc),
@@ -330,8 +351,44 @@ class ImportarEstrutura extends Command
 
             return true;
         });
+        foreach ($avisos as $aviso) {
+            $this->components->info($aviso);
+        }
 
         return $mapa;
+    }
+
+    /**
+     * Liga à gestora a UG cadastrada pela tela (sem `legado_orgao_id`) que tem o mesmo CNPJ, para a
+     * importação atualizar essa UG em vez de criar outra igual. Só liga quando não há dúvida: a
+     * gestora ainda não tem UG, o CNPJ é só dela na origem e uma única UG sem gestora tem esse CNPJ.
+     * O `portal_slug` e o resto do que a importação não grava continuam como estavam.
+     *
+     * @return string|null mensagem para o operador (ligada ou ambígua); null quando não há o que fazer
+     */
+    private function ligarUgPorCnpj(object $g, \Illuminate\Support\Collection $gestorasPorCnpj): ?string
+    {
+        $cnpj = preg_replace('/\D/', '', (string) $g->doc);
+        if (strlen($cnpj) !== 14 || DB::table('ugs')->where('legado_orgao_id', $g->id)->exists()) {
+            return null;
+        }
+
+        $candidatas = DB::table('ugs')->whereNull('legado_orgao_id')->whereNotNull('cnpj')->get(['id', 'nome', 'cnpj'])
+            ->filter(fn ($ug) => preg_replace('/\D/', '', (string) $ug->cnpj) === $cnpj);
+        if ($candidatas->isEmpty()) {
+            return null;
+        }
+
+        $nome = $this->texto($g->nome);
+        if ($candidatas->count() > 1 || ($gestorasPorCnpj[$cnpj] ?? 0) > 1) {
+            return "CNPJ {$this->cnpj($cnpj)} de \"{$nome}\" aparece em mais de uma UG ou gestora: nada foi ligado, "
+                .'a importação cria uma UG nova. Confira as UGs em Configurações › Unidades Gestoras.';
+        }
+
+        $ug = $candidatas->first();
+        DB::table('ugs')->where('id', $ug->id)->update(['legado_orgao_id' => $g->id]);
+
+        return "UG \"{$ug->nome}\" (cadastrada pela tela) ligada à gestora {$g->id} pelo CNPJ.";
     }
 
     /** Órgãos do mesmo poder da gestora → unidades → departamentos. */
