@@ -228,8 +228,8 @@ class InboxController extends Controller
         if ($busca !== '') {
             $termo = "%{$busca}%";
             $query->where(function ($q) use ($termo) {
-                $q->where('numero', 'like', $termo)
-                  ->orWhere('assunto', 'like', $termo);
+                $q->where('numero', 'ilike', $termo)
+                  ->orWhere('assunto', 'ilike', $termo);
             });
         }
         if (in_array($tipoFiltro, ['memorando', 'oficio', 'processo'], true)) {

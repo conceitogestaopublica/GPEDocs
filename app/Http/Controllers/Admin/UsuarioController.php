@@ -38,8 +38,8 @@ class UsuarioController extends Controller
                 $q->where(function ($q) use ($busca) {
                     $termo = "%{$busca}%";
                     $cpfDigits = preg_replace('/\D/', '', $busca);
-                    $q->where('users.name', 'like', $termo)
-                      ->orWhere('users.email', 'like', $termo);
+                    $q->where('users.name', 'ilike', $termo)
+                      ->orWhere('users.email', 'ilike', $termo);
                     // Só o documento completo encontra (LGPD): busca parcial permitiria descobri-lo por tentativa.
                     if (in_array(strlen($cpfDigits), [11, 14], true)) {
                         // O documento está gravado com e sem pontuação: compara só os dígitos.

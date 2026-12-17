@@ -70,10 +70,10 @@ class AssinaturaController extends Controller
                     $termo = "%{$busca}%";
                     $cpfDigits = preg_replace('/\D/', '', $busca);
                     $q->where(function ($q) use ($termo, $cpfDigits) {
-                        $q->whereHas('documento', fn ($q2) => $q2->where('nome', 'like', $termo)
-                                                                ->orWhere('numero_externo', 'like', $termo))
-                          ->orWhereHas('solicitacao', fn ($q2) => $q2->where('mensagem', 'like', $termo))
-                          ->orWhere('email_signatario', 'like', $termo);
+                        $q->whereHas('documento', fn ($q2) => $q2->where('nome', 'ilike', $termo)
+                                                                ->orWhere('numero_externo', 'ilike', $termo))
+                          ->orWhereHas('solicitacao', fn ($q2) => $q2->where('mensagem', 'ilike', $termo))
+                          ->orWhere('email_signatario', 'ilike', $termo);
                         // Só o CPF completo encontra (LGPD): busca parcial permitiria descobrir CPFs.
                         if (strlen($cpfDigits) === 11) {
                             $q->orWhereRaw("regexp_replace(cpf_signatario, '[^0-9]', '', 'g') = ?", [$cpfDigits]);
