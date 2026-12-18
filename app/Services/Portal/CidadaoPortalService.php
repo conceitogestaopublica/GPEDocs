@@ -582,34 +582,21 @@ class CidadaoPortalService
         return mb_substr($usuario, 0, 1).'***@'.$dominio;
     }
 
-    /** Cargos do RH que dão o perfil "prefeito" sem marca manual. Vice e secretários: pela marca. */
-    private const CARGO_PREFEITO = '/^\s*PREFEIT[OA](\s+MUNICIPAL)?\s*$/iu';
-
     /**
      * Os perfis da pessoa no app (login único), calculados — ninguém os cadastra à mão:
      *
      * - "cidadao": todo cadastro;
      * - "servidor": entrou pelo usuário do GPE Docs que veio do RH (docs:importar-servidores) —
-     *   o cadastro aberto do portal não prova CPF, não basta o CPF ser de servidor;
-     * - "prefeito": usuário vindo do RH com o cargo de Prefeito, ou com a marca
-     *   acesso_painel_gestor (vice, secretário, chefe de gabinete), dada pela Prefeitura.
+     *   o cadastro aberto do portal não prova CPF, não basta o CPF ser de servidor.
      *
      * "contribuinte" não sai daqui: é o vínculo fiscal da conta, provado no portal (ADR-0017 de lá).
+     * Nem "prefeito": os painéis de gestão são do GPE2, que o portal consulta no login (ADR-0034 de lá).
      *
      * @return list<string>
      */
-    public static function perfisPara(bool $usuarioDoRh, ?string $cargo, bool $acessoPainelGestor, bool $temUsuario): array
+    public static function perfisPara(bool $usuarioDoRh): array
     {
-        $perfis = ['cidadao'];
-        if ($usuarioDoRh) {
-            $perfis[] = 'servidor';
-        }
-        $prefeitoPeloCargo = $usuarioDoRh && $cargo !== null && preg_match(self::CARGO_PREFEITO, $cargo) === 1;
-        if ($temUsuario && ($prefeitoPeloCargo || $acessoPainelGestor)) {
-            $perfis[] = 'prefeito';
-        }
-
-        return $perfis;
+        return $usuarioDoRh ? ['cidadao', 'servidor'] : ['cidadao'];
     }
 
     /** Representação para o Portal — nunca senha nem token. */
@@ -617,7 +604,7 @@ class CidadaoPortalService
     {
         $usuario = $c->user_id !== null ? $c->usuario : null;
         $usuarioDoRh = $usuario !== null && $usuario->legado_funcionario_id !== null;
-        $perfis = self::perfisPara($usuarioDoRh, $usuario?->cargo, (bool) ($usuario?->acesso_painel_gestor), $usuario !== null);
+        $perfis = self::perfisPara($usuarioDoRh);
 
         return [
             'id'              => $c->id,

@@ -12,7 +12,6 @@ use App\Tenant\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 /**
@@ -25,9 +24,10 @@ use RuntimeException;
  *
  *   APP_TESTE_SENHA='...' php artisan docs:conta-teste-app --tenant=sistema-apresentacao --funcionario=ID
  *
- * Perfis da conta (CidadaoPortalService::perfisPara): cidadão; servidor, pelo funcionário fictício do
- * GPE2 (a matrícula dele é encerrada, então o docs:importar-servidores não o traz); e prefeito, pela
- * marca acesso_painel_gestor. Contribuinte não sai daqui: é o vínculo fiscal, provado no portal.
+ * Perfis da conta (CidadaoPortalService::perfisPara): cidadão; e servidor, pelo funcionário fictício
+ * do GPE2 (a matrícula dele é encerrada, então o docs:importar-servidores não o traz). Os outros não
+ * saem daqui: contribuinte é o vínculo fiscal, provado no portal; e os painéis de gestão, o GPE2
+ * libera pelo CPF (o seeder de lá dá ao usuário o módulo Gestor).
  *
  * Sem APP_TESTE_SENHA a senha atual fica; conta nova exige. A conta só serve ao portal e ao app
  * (somente_portal) e não tem perfil do GED. Tudo numa transação: se o CPF ou o e-mail forem de outra
@@ -102,10 +102,6 @@ class ContaTesteApp extends Command
 
     private function usuario(int $funcionarioId, string $senha): User
     {
-        if (! Schema::hasColumn('users', 'acesso_painel_gestor')) {
-            throw new RuntimeException('Falta a migration users_acesso_painel_gestor: rode antes o tenant:migrate.');
-        }
-
         $usuario = User::whereRaw('lower(trim(email)) = ?', [self::EMAIL])->first();
         if ($usuario?->super_admin) {
             throw new RuntimeException("O usuário #{$usuario->id} com o e-mail da conta é super admin.");
@@ -136,7 +132,6 @@ class ContaTesteApp extends Command
             'tipo'                  => 'interno',
             'acesso_geral_ug'       => false,
             'somente_portal'        => true,
-            'acesso_painel_gestor'  => true,
             'ug_id'                 => $ugId,
             'legado_funcionario_id' => $funcionarioId,
             'suspenso_em'           => null,
@@ -200,7 +195,7 @@ class ContaTesteApp extends Command
         }
 
         $conta = CidadaoPortalService::paraApi($cidadao->fresh());
-        $faltam = array_diff(['cidadao', 'servidor', 'prefeito'], $conta['perfis']);
+        $faltam = array_diff(['cidadao', 'servidor'], $conta['perfis']);
         if ($conta['documento'] !== self::CPF || $faltam !== []) {
             throw new RuntimeException('Conferência: a conta não ficou com o CPF e os perfis esperados (faltam: '.implode(', ', $faltam).').');
         }
